@@ -106,6 +106,8 @@ function Bridge({ demo, setDemo, pendingOpen, clearPending, children }: StackPro
 
 function WalletPicker({ onClose }: { onClose: () => void }) {
   const { wallets, select } = useWallet();
+  const [error, setError] = useState<string | null>(null);
+  const [opening, setOpening] = useState<string | null>(null);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -154,13 +156,25 @@ function WalletPicker({ onClose }: { onClose: () => void }) {
               type="button"
               className="flex min-h-11 items-center justify-between gap-3 border border-line bg-elevated px-3 font-mono text-xs text-hud"
               onClick={() => {
+                setError(null);
+                setOpening(wallet.adapter.name);
                 select(wallet.adapter.name);
-                onClose();
+                void wallet.adapter.connect().then(
+                  () => onClose(),
+                  (err: unknown) => {
+                    setOpening(null);
+                    setError(err instanceof Error ? err.message : "That wallet did not open.");
+                  },
+                );
               }}
             >
               <span>{wallet.adapter.name}</span>
               <span className="text-emerald">
-                {wallet.readyState === WalletReadyState.Installed ? "DETECTED" : "OPEN APP"}
+                {opening === wallet.adapter.name
+                  ? "OPENING"
+                  : wallet.readyState === WalletReadyState.Installed
+                    ? "DETECTED"
+                    : "OPEN APP"}
               </span>
             </button>
           ))}
@@ -177,6 +191,7 @@ function WalletPicker({ onClose }: { onClose: () => void }) {
             </a>
           ))}
         </div>
+        {error ? <p className="mt-3 font-mono text-[11px] leading-relaxed text-amber">{error}</p> : null}
         <p className="mt-3 font-mono text-[11px] leading-relaxed text-slate">
           Desktop opens the browser extension. A phone opens the Phantom or Solflare app on this site.
         </p>
