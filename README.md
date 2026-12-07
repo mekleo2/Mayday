@@ -1,92 +1,150 @@
 # Mayday
 
-Mayday is a non-custodial Solana cockpit. It watches long-tail memecoins and, on structural failure, swaps them into tokenized RWAs (`NVDAx`, `SPYx`, `GLDx`) or `USDC`.
+![Mayday](public/og.png)
 
-Three ways out:
+Live app: [https://mayday-one-iota.vercel.app](https://mayday-one-iota.vercel.app)
 
-- **Manual panic button.** Flip the cover and pull. You sign a Jupiter Swap V2 transaction. Dead Man's Switch walks slippage from 100 to 300 to 500 bps.
-- **Squadron Blinks.** A confirmed eject mints a shareable Solana Action. The same receipt renders at `/eject/$id` when a chat unfurler drops the card.
-- **Auto-Pilot Guard.** `ApproveChecked` delegates only the selected memecoin ATA and its exact raw balance to an executor. **ARM ALL (1-SIGNATURE)** batches every non-safe-haven SPL approve into one wallet transaction and writes one server guard per mint. A Vercel cron ticks those guards every minute. SOL, USDC, and xStocks are refused. **DISARM / REVOKE** clears the delegate on-chain.
+Mayday is a non-custodial, 24/7 early-exit and rug-protection engine for Solana. It watches the live Jupiter executable exit value of tokens you have armed, and swaps that balance into USDC or a tokenized RWA (`GLDx`, `SPYx`, `NVDAx`) when the pool starts to break.
 
-No Rust program. No custodial wallet. The executor never receives a user seed.
+You keep the tokens. One signature delegates a specific balance. You can revoke that permission at any time.
 
-## Verified mainnet integration
+## Why static rug scores fail
 
-CoinGecko Analyst (`https://pro-api.coingecko.com/api/v3`, header `x-cg-pro-api-key`). `networks=solana` is explicit on wallet routes because the default is `eth,base`.
+A 5-minute structural score is a portrait of the pool: liquidity, buy/sell mix, holder concentration. A memecoin can run from nothing to a peak and back to nothing inside that window and still read "Safe."
 
-| Path | Use |
+Mayday keeps that score. It is what you see on screen, and it sets how wide your personal exit band is. It does not fire the swap.
+
+The trigger is a separate tape: a Jupiter quote for the exact armed balance, taken about every 10 seconds. The number that matters is how many USDC that balance can still sell for, not a score that was fine five minutes ago.
+
+## How Auto-Protect works
+
+Arming is an SPL Token `approve` (`createApproveCheckedInstruction`) for one mint, one token account, and the raw balance at that moment. SOL, USDC, and the xStock landing pads are not delegable. The tokens stay in your wallet. The executor can move only that approved amount, and only to swap it.
+
+- **Protect all (1 signature)** and **Protect selected (1 signature)** batch those approves into one wallet transaction. Each mint gets its own guard.
+- **Turn off** sends a revoke. After the delegate is cleared, the executor cannot move the token.
+- **US-safe (USDC only)** forces the exit mint to USDC. With it off, the selected landing pad is `USDC`, `GLDx`, `SPYx`, or `NVDAx`.
+
+The band is locked when you arm, from that wallet's CoinGecko on-chain round-trip rate. The base line is 70. Wallets that mostly hold stay near a **35%** drawdown. Active flippers tighten toward **18%**. A thin pool (under $100k liquidity) or a top holder above 30% tightens the band another 5–8 points, with a floor of 12%. A wallet whose line is 60 lands at about **30%**. Pumps do not change the band. They only raise the peak the band hangs from.
+
+## Live tape trigger engine
+
+Shipped in `5d0c1b5`. Implementation: `src/lib/seat/tape.ts`, `quoteExitTape` in `src/lib/seat/jupiter.ts`, and the tick in `src/lib/seat/autopilot.ts`. Vercel calls `GET /api/autopilot/tick` every minute (`vercel.json`). That request runs up to 6 passes, about 10 seconds apart, and stops by 55 seconds. Each pass handles at most 8 `ARMED` guards.
+
+The quote is `GET https://api.jup.ag/swap/v2/order` with no `taker`, a 3-second timeout, and `x-api-key`. `transaction: null` is a valid quote. USD value is `outAmount / 1e6` against USDC (`EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v`). A timeout, 429, or 5xx leaves the guard `ARMED` and does not count as a dead pool.
+
+The pool address is saved at arm time. Later liquidity reads use that pool. A missing CoinGecko reserve is unknown, not zero.
+
+**Pumps never sell.** If the executable exit is higher than the peak, the peak moves up immediately, unless the print is more than 2× and liquidity fell. That print has to hold for one more check before it becomes the peak.
+
+**Immediate exits**
+
+| Code | Condition |
 |---|---|
-| `GET /onchain/wallets/{address}/balances?networks=solana` | SPL balances |
-| `GET /onchain/wallets/{address}/pnl?networks=solana` | Pilot flight record |
-| `GET /onchain/networks/solana/wallets/{address}/trades` | Round-trip and hold time |
-| `GET /onchain/networks/solana/tokens/{mint}/pools` | Pool for the risk engine |
-| `GET /onchain/networks/solana/pools/{pool}/ohlcv/minute?aggregate=5&limit=24` | Liquidity spark |
-| `GET /onchain/networks/solana/tokens/{mint}/info` | GT score and holders |
-| `GET /onchain/networks/solana/tokens/multi/{mints}` | Live 24h change for the landing pads |
+| `FAST_DUMP` | Exit value is down at least 45% from the peak, or at least 35% versus the previous check. A 25% one-check drop also fires if known liquidity fell at least 10%. |
+| `LIQUIDITY_CLIFF` | Locked-pool liquidity is down at least 35% from the arm-time reserve, or at least 25% versus the previous check. |
 
-Grounded triage calls Grok only when `XAI_API_KEY` is set. The model must query CoinGecko (MCP or the local fetchers) before it returns `HOLD`, `WATCH`, or `EJECT_NOW`. No key, or a timeout, falls back to the deterministic risk engine. Missing CoinGecko data keeps the archived demo tape on the glass.
+**Anti-wick trailing stop** (`TRAILING_STOP`). Down by at least the personal band from the peak, and less than 45%. The first check only marks the dip. The next check, about 10–20 seconds later, sells if it is still through the band. A recovery clears the mark. A routine 20% wick should not sell.
 
-Jupiter Swap V2 (`https://api.jup.ag`, header `x-api-key`):
+**Slow bleed** (`SCORE_BLEED`). The structural score still crosses the wallet threshold. That path is the backup, not the fast path.
 
-| Path | Use |
+**Delegated execution.** The rescue is not a Jupiter transaction signed as the user. `GET /swap/v2/build` returns swap instructions so the executor can prepend an SPL delegate transfer of the approved balance, then sign one transaction. The user's destination is the armed pad. Default slippage is 300 bps. `FAST_DUMP`, `LIQUIDITY_CLIFF`, or a slippage failure retries once at 800 bps. Failed attempts increment `retry_count`. After 3, the guard becomes `RETRY_EXHAUSTED` and polling stops.
+
+**Dead pool.** A quote counts as dead when Jupiter has no route, or the exit is under $0.05 or under 2% of the armed exit while known liquidity is under $1,000. `bad_quote_streak` must hit 2 before the guard is marked `POOL_GONE`. No swap is broadcast. The tokens stay in the wallet.
+
+## What it catches
+
+| Situation | Result |
 |---|---|
-| `GET /swap/v2/order` | Manual eject. Integer raw balance. Ladder 100 → 300 → 500 bps until `transaction` is present. |
-| `POST /swap/v2/execute` | Body `{ signedTransaction, requestId }` after the wallet signs. |
-| `GET /swap/v2/build` | Auto-Pilot only. `taker` is the executor, `destinationTokenAccount` is the user's output ATA, `slippageBps=300`. |
+| Multi-minute dump, pool unwinding, or a collapse while you are asleep | Caught, if the token was already armed and a bid is still there. |
+| Routine ~20% wick | Ignored. The trailing stop needs two checks. |
+| Single-slot LP pull that empties the pool | Not caught in time. A 10-second quote cannot outrun one slot. Mayday exits while a pool is breaking. It is not insurance against a finished rug. |
+| Pool already empty | `POOL_GONE`. No unfillable swap. Tokens stay put. |
+| Token was never armed | Nothing moves. |
 
-Solana Actions:
+## Solana Actions and Blinks
+
+Mayday hosts its own Action. It does not depend on a third-party Blink unfurler.
 
 | Route | Role |
 |---|---|
-| `GET /actions.json` | Action rules. `Access-Control-Allow-Origin: *`, `X-Action-Version`, `X-Blockchain-Ids`. |
-| `GET/POST /api/actions/eject` | Blink transaction. You sign. `?demo=1` stays simulated. |
-| `GET /eject/$id` | Squadron receipt when the action card does not unfurl. |
+| `GET /actions.json` | Maps `/blink`, `/eject/**`, and `/api/actions/eject` to the Action. |
+| `GET/POST /api/actions/eject` | Action metadata and the unsigned rescue transaction. You sign it in your wallet. |
+| `GET /blink` | Interactive card. It loads the live Action, and a connected wallet can sign and submit it. |
 
-Landing pads are hardcoded mints, never ticker lookups.
+Share links from the app point at `/blink?mint=…&token=…&pad=…&score=…`.
 
-| Pad | Standard | Mint |
-|---|---|---|
-| GLDx | Token-2022 | `Xsv9hRk1z5ystj9MhnA7Lq4vjSsLwzL2nxrwmwtD3re` |
-| SPYx | Token-2022 | `XsoCS1TfEyfFhfvj8EtZ528L3CaKBDBRqRapnBbDF2W` |
-| NVDAx | Token-2022 | `Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh` |
-| USDC | SPL Token | `EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v` |
+`GET /eject/$id` is the receipt page for a recorded exit.
 
-## Security
+## Stack and layout
 
-The cockpit never asks for a secret key. Phantom, Solflare, Backpack, and Seeker Connect sign on the device.
+TanStack Start (React 19, Vite, Nitro) on Vercel. Vercel Cron drives the watch loop. Neon Postgres stores guards and the community saved total; with `DATABASE_URL` unset, the server uses PGLite, then an in-memory bag if that is unavailable. Jupiter Swap API V2 quotes and builds. CoinGecko On-Chain reads wallet balances, PnL, trades, and pool stats. Alchemy is the Solana RPC when `ALCHEMY_API_KEY` is set. Wallet connections use the Wallet Standard adapters, including Seeker Connect.
 
-Delegation is `createApproveCheckedInstruction` on one associated token account for the exact raw balance. The delegate is `VITE_EXECUTOR_PUBLIC_KEY`, derived from the server-only `EXECUTOR_PRIVATE_KEY`. Native SOL, wSOL, USDC, GLDx, SPYx, and NVDAx are rejected on the client and again in the server arm handler.
+```
+src/routes/index.tsx                 Cockpit
+src/routes/blink.tsx                 Self-hosted Blink card
+src/routes/eject/$id.tsx             Receipt
+src/routes/actions[.]json.ts         Solana Actions manifest
+src/routes/api/actions/eject.ts      Action GET/POST
+src/routes/api/autopilot/tick.ts     Cron watch loop
+src/routes/api/solana/rpc.ts         Same-origin RPC proxy
+src/lib/seat/tape.ts                 Trigger rules
+src/lib/seat/jupiter.ts              Quote, order, execute
+src/lib/seat/autopilot.ts            Arm, revoke, tick, delegated swap
+src/lib/seat/coingecko.ts            On-chain reads
+src/lib/seat/risk-engine.ts          Structural score and wallet band input
+src/lib/seat/constants.ts            USDC, GLDx, SPYx, NVDAx mints
+src/components/cockpit/              UI only
+migrations/0002_squadron.sql         squadron_ejects
+migrations/0003_autopilot.sql        autopilot_guards
+migrations/0004_tape.sql             Tape columns on autopilot_guards
+public/og.png                        Share image
+vercel.json                          Cron: * * * * * → /api/autopilot/tick
+```
 
-A rescue, when both the executor key and `JUPITER_API_KEY` are set, is one executor-signed transaction: transfer the approved balance with the executor as delegate, swap through Jupiter into the user's own output ATA, and close the executor's temporary input account. If either key is missing, or the wallet is the demo wallet, the same path records a simulated Black Box and does not broadcast.
+`migrations/auth/0001_auth.sql` is not applied by `npm run db:migrate`. The migrator only reads `migrations/*.sql`.
 
-`DISARM / REVOKE` builds `createRevokeInstruction` for that ATA. The user signs it. The guard cannot be cleared from a different browser unless the on-chain delegate is already gone.
+## What the executor can do
 
-`GET /api/autopilot/tick` is the watchdog. If `CRON_SECRET` is set, the request must send `Authorization: Bearer <CRON_SECRET>` or it receives `401`. Unset, local dev and `POST` cockpit triggers still run. A guard moves `ARMED → EXECUTING → EXECUTED` so two overlapping ticks cannot swap the same mint twice. Transient quote or RPC errors return it to `ARMED`.
+`EXECUTOR_PRIVATE_KEY` signs only after you have approved a specific token account. It can transfer that approved raw amount and swap it to the pad you picked. It cannot move SOL, USDC, xStocks, or any token you did not approve, and it cannot take more than the approved amount.
 
-`DATABASE_URL` selects Neon Postgres. Unset, `src/lib/db.ts` uses an in-process PGLite database. If that client cannot open, Auto-Pilot and Squadron keep their rows in server memory for the life of the process.
+`VITE_EXECUTOR_PUBLIC_KEY` is the address shown in the client. If it does not match the key, live broadcast stays off.
 
-## Local quickstart
+`Test 3AM rescue` on a live guard returns a simulated receipt and does not write the guard, claim it, or broadcast. Demo-wallet drills stay on the demo row. A cron request cannot force a live exit unless `Authorization: Bearer $CRON_SECRET` matches. In production, `GET /api/autopilot/tick` returns 401 when that secret is missing or wrong.
+
+Revoke from the app, or revoke the SPL delegate in any wallet. Either one ends the permission.
+
+## Local development
 
 ```bash
 npm install
-cp .env.example .env
-npm run dev
+# Set DATABASE_URL to Neon or any Postgres URL, then:
+npm run db:migrate
+npm run dev          # http://127.0.0.1:8080
+npm run build        # vite build, then db:migrate
+npx tsc --noEmit
 ```
 
-The dev server listens on port `8080`. Open the cockpit, choose **Demo Wallet**, and run **Replay Historical Rug** or **SIMULATE 3AM RUG TRIGGER** with no keys filled in.
+`db:migrate` applies `migrations/0002_squadron.sql`, `migrations/0003_autopilot.sql`, and `migrations/0004_tape.sql` in order. Each file runs once inside a transaction. `0004_tape.sql` is `ADD COLUMN IF NOT EXISTS`, so existing guards keep working. With no `DATABASE_URL`, migrate exits immediately and the local PGLite path applies the same files on startup.
 
-```bash
-npm run build
-```
+Copy `.env.example`. Do not commit real keys. Anything prefixed `VITE_` is visible in the browser.
 
-## Vercel
+| Variable | Where | Purpose |
+|---|---|---|
+| `VITE_SOLANA_RPC_URL` | Client and server | Solana RPC URL. Public in the browser. Prefer a keyless or restricted endpoint here. |
+| `SOLANA_RPC_URL` | Server | Optional alias used when `VITE_SOLANA_RPC_URL` is unset. |
+| `ALCHEMY_API_KEY` | Server | Alchemy key, or a full `https://` RPC URL. Used when the two variables above are unset. Not a `VITE_` variable. |
+| `VITE_APP_URL` | Client and server | Public origin. Blinks and Open Graph tags. Production: `https://mayday-one-iota.vercel.app`. |
+| `VITE_EXECUTOR_PUBLIC_KEY` | Client | Executor address. Public by design. Must match `EXECUTOR_PRIVATE_KEY`. |
+| `EXECUTOR_PRIVATE_KEY` | Server | Base58 keypair (64 bytes), 32-byte seed, or a JSON byte array. Signs delegated rescues. |
+| `JUPITER_API_KEY` | Server | `x-api-key` for `/swap/v2/order` and `/swap/v2/build`. |
+| `COINGECKO_API_KEY` | Server | CoinGecko Pro / on-chain. Header `x-cg-pro-api-key`. |
+| `XAI_API_KEY` | Server | Optional. Powers the on-demand AI risk check. The tape does not require it. |
+| `DATABASE_URL` | Server | Neon or Postgres. Unset uses local PGLite, then memory. |
+| `CRON_SECRET` | Server | Bearer token for `GET /api/autopilot/tick` in production, and for forced drills. |
 
-Framework is declared in `vercel.json` as `tanstack-start`. The same file schedules `GET /api/autopilot/tick` every minute (`* * * * *`), which needs Vercel Pro.
+## Roadmap
 
-1. Import the repository. Do not commit `.env`.
-2. Set the variables from `.env.example` in the project environment. Leave secrets empty only if you want the archived demo.
-3. Set `DATABASE_URL` to a Postgres connection string so armed guards survive cold starts.
-4. Set `CRON_SECRET` to a long random string. Vercel sends it as `Authorization: Bearer …` on the cron GET.
-5. Set `VITE_APP_URL` to the production origin so Blink icon and action links are absolute.
-6. Set `VITE_EXECUTOR_PUBLIC_KEY` to the public key of `EXECUTOR_PRIVATE_KEY`, and fund that account with a little SOL for fees. It never needs the user's tokens sitting in it.
-7. Deploy. Confirm a manual `POST /api/autopilot/tick` still runs, and an unauthenticated `GET` returns `401` once `CRON_SECRET` is set.
+V2 is not built. The current limit is the 10-second quote, not the swap itself.
+
+- A sub-second worker on Yellowstone gRPC or Jito ShredStream, so a liquidity pull is seen in the slot it lands instead of on the next cron pass.
+- An MCP endpoint at `/api/mcp` so an external agent can read armed guards and the same tape without scraping the UI.
