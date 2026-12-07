@@ -11,7 +11,9 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as ActionsDotjsonRouteImport } from './routes/actions[.]json'
+import { Route as ApproveRouteImport } from './routes/approve'
 import { Route as BlinkRouteImport } from './routes/blink'
+import { Route as ApiMcpRouteImport } from './routes/api/mcp'
 import { Route as EjectIdRouteImport } from './routes/eject/$id'
 import { Route as ApiActionsEjectRouteImport } from './routes/api/actions/eject'
 import { Route as ApiAutopilotTickRouteImport } from './routes/api/autopilot/tick'
@@ -27,9 +29,19 @@ const ActionsDotjsonRoute = ActionsDotjsonRouteImport.update({
   path: '/actions.json',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApproveRoute = ApproveRouteImport.update({
+  id: '/approve',
+  path: '/approve',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const BlinkRoute = BlinkRouteImport.update({
   id: '/blink',
   path: '/blink',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiMcpRoute = ApiMcpRouteImport.update({
+  id: '/api/mcp',
+  path: '/api/mcp',
   getParentRoute: () => rootRouteImport,
 } as any)
 const EjectIdRoute = EjectIdRouteImport.update({
@@ -56,7 +68,9 @@ const ApiSolanaRpcRoute = ApiSolanaRpcRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/actions.json': typeof ActionsDotjsonRoute
+  '/approve': typeof ApproveRoute
   '/blink': typeof BlinkRoute
+  '/api/mcp': typeof ApiMcpRoute
   '/eject/$id': typeof EjectIdRoute
   '/api/actions/eject': typeof ApiActionsEjectRoute
   '/api/autopilot/tick': typeof ApiAutopilotTickRoute
@@ -65,7 +79,9 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/actions.json': typeof ActionsDotjsonRoute
+  '/approve': typeof ApproveRoute
   '/blink': typeof BlinkRoute
+  '/api/mcp': typeof ApiMcpRoute
   '/eject/$id': typeof EjectIdRoute
   '/api/actions/eject': typeof ApiActionsEjectRoute
   '/api/autopilot/tick': typeof ApiAutopilotTickRoute
@@ -75,7 +91,9 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/actions.json': typeof ActionsDotjsonRoute
+  '/approve': typeof ApproveRoute
   '/blink': typeof BlinkRoute
+  '/api/mcp': typeof ApiMcpRoute
   '/eject/$id': typeof EjectIdRoute
   '/api/actions/eject': typeof ApiActionsEjectRoute
   '/api/autopilot/tick': typeof ApiAutopilotTickRoute
@@ -86,7 +104,9 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/actions.json'
+    | '/approve'
     | '/blink'
+    | '/api/mcp'
     | '/eject/$id'
     | '/api/actions/eject'
     | '/api/autopilot/tick'
@@ -95,7 +115,9 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/actions.json'
+    | '/approve'
     | '/blink'
+    | '/api/mcp'
     | '/eject/$id'
     | '/api/actions/eject'
     | '/api/autopilot/tick'
@@ -104,7 +126,9 @@ export interface FileRouteTypes {
     | '__root__'
     | '/'
     | '/actions.json'
+    | '/approve'
     | '/blink'
+    | '/api/mcp'
     | '/eject/$id'
     | '/api/actions/eject'
     | '/api/autopilot/tick'
@@ -114,7 +138,9 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   ActionsDotjsonRoute: typeof ActionsDotjsonRoute
+  ApproveRoute: typeof ApproveRoute
   BlinkRoute: typeof BlinkRoute
+  ApiMcpRoute: typeof ApiMcpRoute
   EjectIdRoute: typeof EjectIdRoute
   ApiActionsEjectRoute: typeof ApiActionsEjectRoute
   ApiAutopilotTickRoute: typeof ApiAutopilotTickRoute
@@ -137,11 +163,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ActionsDotjsonRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/approve': {
+      id: '/approve'
+      path: '/approve'
+      fullPath: '/approve'
+      preLoaderRoute: typeof ApproveRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/blink': {
       id: '/blink'
       path: '/blink'
       fullPath: '/blink'
       preLoaderRoute: typeof BlinkRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/mcp': {
+      id: '/api/mcp'
+      path: '/api/mcp'
+      fullPath: '/api/mcp'
+      preLoaderRoute: typeof ApiMcpRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/eject/$id': {
@@ -178,7 +218,9 @@ declare module '@tanstack/react-router' {
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   ActionsDotjsonRoute: ActionsDotjsonRoute,
+  ApproveRoute: ApproveRoute,
   BlinkRoute: BlinkRoute,
+  ApiMcpRoute: ApiMcpRoute,
   EjectIdRoute: EjectIdRoute,
   ApiActionsEjectRoute: ApiActionsEjectRoute,
   ApiAutopilotTickRoute: ApiAutopilotTickRoute,

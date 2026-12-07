@@ -142,9 +142,41 @@ Copy `.env.example`. Do not commit real keys. Anything prefixed `VITE_` is visib
 | `DATABASE_URL` | Server | Neon or Postgres. Unset uses local PGLite, then memory. |
 | `CRON_SECRET` | Server | Bearer token for `GET /api/autopilot/tick` in production, and for forced drills. |
 
+## MCP server and 1-click approval
+
+Agents can inspect a wallet and hand the user a signature. Mayday never signs, and the Auto-Protect executor key is not used to send these transactions.
+
+Endpoint: `https://mayday-one-iota.vercel.app/api/mcp`
+
+| Tool | What it does |
+|---|---|
+| `get_wallet_overview` | Finalized balances, risk badges (thin pools under $1,000, watch under $10,000), and armed guards. |
+| `prepare_arm_autopilot` | `single`, `selected`, or `all`. Returns a 15-minute `/approve` link. `includeUnsignedTx` adds a user-signed SPL approve. |
+| `prepare_disarm_autopilot` | Same two modes for revoke. |
+| `prepare_single_exit` | Jupiter tape quote plus a `/blink` link. The unsigned swap, when requested, is the normal user-signed Jupiter order. |
+| `confirm_guard_activation` | After an agent broadcasts an arm or disarm, verifies the finalized transaction and the on-chain delegate, then writes the guard. |
+
+Two ways to finish:
+
+- **1-click handoff.** The user opens `approveUrl`. If the connected wallet matches the intent, Approve & Sign builds a fresh blockhash and asks for one signature.
+- **In-chat signing.** The agent sets `includeUnsignedTx: true`, the user's agent wallet signs `unsignedTransactionBase64`, and `confirm_guard_activation` checks the chain before Neon is updated.
+
+Cursor or Claude Desktop:
+
+```json
+{
+  "mcpServers": {
+    "mayday": {
+      "url": "https://mayday-one-iota.vercel.app/api/mcp"
+    }
+  }
+}
+```
+
+`MCP_INTENT_SECRET` signs the links. If it is unset, `CRON_SECRET` is used. If both are unset, prepare tools fail closed.
+
 ## Roadmap
 
 V2 is not built. The current limit is the 10-second quote, not the swap itself.
 
 - A sub-second worker on Yellowstone gRPC or Jito ShredStream, so a liquidity pull is seen in the slot it lands instead of on the next cron pass.
-- An MCP endpoint at `/api/mcp` so an external agent can read armed guards and the same tape without scraping the UI.
