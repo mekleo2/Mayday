@@ -1,4 +1,4 @@
-import { LANDING_PADS, type Pad } from "@/lib/seat/constants";
+import type { Pad } from "@/lib/seat/constants";
 import type { RwaChanges } from "@/lib/seat/parachute";
 
 type Phase = "idle" | "arming" | "slip1" | "slip3" | "slip5" | "signing" | "done";
@@ -23,6 +23,7 @@ export function EjectorSwitch({
   onUsdc,
   onFlip,
   onPull,
+  part = "all",
 }: {
   suggested: Pad;
   usdcSafe: boolean;
@@ -37,10 +38,11 @@ export function EjectorSwitch({
   onUsdc: () => void;
   onFlip: () => void;
   onPull: () => void;
+  part?: "pads" | "manual" | "all";
 }) {
   const confirm = coverOpen && (canPull || overrideArmed);
-  return (
-    <div className="border-t border-white/10 pt-5">
+  const pads = part !== "manual" && (
+    <>
       <div className="mb-3 flex items-center justify-between gap-3">
         <h3 className="text-sm font-medium">Exit into</h3>
         <button type="button" onClick={onUsdc} className="text-sm text-slate">
@@ -53,6 +55,7 @@ export function EjectorSwitch({
           const active = suggested === item;
           const change = rwa[item];
           const down = change < 0;
+          const showChange = Math.abs(change) >= 0.05;
           return (
             <button
               key={item}
@@ -62,20 +65,25 @@ export function EjectorSwitch({
             >
               <span className="block text-sm font-semibold">{item}</span>
               <span className={`block text-xs ${active ? "text-[#090A0C]/70" : "text-slate"}`}>{PAD_COPY[item]}</span>
-              <span className={`mt-1 block font-mono text-xs tabular-nums ${active ? "text-[#090A0C]/70" : down ? "text-red" : "text-emerald"}`}>
-                {change > 0 ? "+" : ""}
-                {change.toFixed(1)}%
-              </span>
+              {showChange && (
+                <span className={`mt-1 block font-mono text-xs tabular-nums ${active ? "text-[#090A0C]/70" : down ? "text-red" : "text-emerald"}`}>
+                  {change > 0 ? "+" : ""}
+                  {change.toFixed(1)}%
+                </span>
+              )}
             </button>
           );
         })}
       </div>
-      <p className="mt-2 text-xs text-slate">{LANDING_PADS[suggested].name}</p>
+    </>
+  );
+  const manual = part !== "pads" && (
+    <div className={part === "manual" ? "border-t border-white/10 pt-5" : "mt-4"}>
       <button
         type="button"
         onClick={confirm ? onPull : onFlip}
         disabled={confirm && phase !== "idle"}
-        className="mt-4 min-h-11 w-full rounded-xl bg-red/15 text-sm font-medium text-red disabled:opacity-50"
+        className="min-h-11 w-full rounded-xl bg-red/15 text-sm font-medium text-red disabled:opacity-50"
       >
         {confirm ? "Exit to USDC now" : canPull ? "Confirm manual exit" : "Unlock manual exit"}
       </button>
@@ -87,6 +95,12 @@ export function EjectorSwitch({
             : "Available when risk is high, or unlock a manual exit."}
         {phase !== "idle" ? ` ${slipLabel}` : ""}
       </p>
+    </div>
+  );
+  return (
+    <div className={part === "manual" ? "" : "border-t border-white/10 pt-5"}>
+      {pads}
+      {manual}
     </div>
   );
 }

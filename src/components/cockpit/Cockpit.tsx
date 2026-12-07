@@ -456,7 +456,7 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
         {profileOpen && <PilotFlightRecord flight={flight} />}
       </section>
 
-      {walletNote && <p className="mb-4 text-sm text-slate">{walletNote}</p>}
+      {walletNote && !walletNote.includes("/onchain/") && <p className="mb-4 text-sm text-slate">{walletNote}</p>}
 
       <section className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)]">
         <RiskRadar
@@ -464,6 +464,7 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
           selectedId={selected.id}
           picked={armPicks}
           watched={armRoster}
+          live={Boolean(liveHoldings)}
           onSelect={setSelectedId}
           onToggleArm={(mint) => setArmPicks((prev) => ({ ...prev, [mint]: !prev[mint] }))}
         />
@@ -499,6 +500,7 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
             onUsdc={() => setUsdcSafe((v) => !v)}
             onFlip={() => setCoverOpen(true)}
             onPull={eject}
+            part="pads"
           />
           <AutoPilotCard
             holding={selected}
@@ -525,6 +527,25 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
             }}
             onNote={setWalletNote}
           />
+          <EjectorSwitch
+            suggested={suggested}
+            usdcSafe={usdcSafe}
+            coverOpen={coverOpen}
+            phase={phase}
+            canPull={selected.verdict === "EJECT_NOW" || overrideArmed}
+            overrideArmed={overrideArmed}
+            slipLabel={slipLabel}
+            rwa={rwa}
+            rwaLive={rwaLive}
+            onPad={(pad) => {
+              setUsdcSafe(pad === "USDC");
+              setPadOverride(pad);
+            }}
+            onUsdc={() => setUsdcSafe((v) => !v)}
+            onFlip={() => setCoverOpen(true)}
+            onPull={eject}
+            part="manual"
+          />
           <ThreatBrief
             holding={selected}
             open={openCite}
@@ -532,6 +553,7 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
             triage={triage}
             executor={guardMeta.executor}
             ready={guardMeta.ready}
+            cite={walletNote.includes("/onchain/") ? walletNote : null}
             onToggle={() => setOpenCite((v) => !v)}
             onGround={ground}
           />

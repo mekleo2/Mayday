@@ -26,6 +26,7 @@ export function RiskRadar({
   selectedId,
   picked,
   watched,
+  live,
   onSelect,
   onToggleArm,
 }: {
@@ -33,14 +34,18 @@ export function RiskRadar({
   selectedId: string;
   picked: Record<string, boolean>;
   watched: Record<string, AutoPilotStatus>;
+  live: boolean;
   onSelect: (id: string) => void;
   onToggleArm: (mint: string) => void;
 }) {
   return (
     <section className="card min-w-0">
-      <div className="flex items-center justify-between px-4 py-4 sm:px-5">
-        <h2 className="text-base font-semibold">Your tokens</h2>
-        <span className="font-mono text-xs tabular-nums text-slate">{holdings.length}</span>
+      <div className="px-4 py-4 sm:px-5">
+        <div className="flex items-center justify-between gap-3">
+          <h2 className="text-base font-semibold">Your tokens</h2>
+          <span className="text-xs text-slate">{live ? "Live prices" : "Demo prices"} · {holdings.length} tokens</span>
+        </div>
+        <p className="mt-1 text-xs text-slate">Select tokens, then Protect selected.</p>
       </div>
       <ul>
         {holdings.map((h) => {
@@ -53,12 +58,17 @@ export function RiskRadar({
                 <label className="flex items-center pl-4 sm:pl-5">
                   <input
                     type="checkbox"
-                    className="size-4 accent-emerald"
+                    className="peer sr-only"
                     checked={watching || Boolean(picked[h.mint])}
                     disabled={watching}
-                    aria-label={watching ? `${h.symbol} is protected` : `Protect ${h.symbol}`}
+                    aria-label={watching ? `${h.symbol} is protected` : `Include ${h.symbol}`}
                     onChange={() => onToggleArm(h.mint)}
                   />
+                  <span className="flex size-5 items-center justify-center rounded-md border border-white/20 bg-[#191C22] peer-checked:border-emerald peer-checked:bg-emerald peer-checked:[&>svg]:block peer-disabled:opacity-80 [&>svg]:hidden">
+                    <svg viewBox="0 0 12 12" className="size-3 text-[#090A0C]" aria-hidden>
+                      <path d="M2.2 6.2 4.7 8.7 9.8 3.4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
+                  </span>
                 </label>
               ) : (
                 <span className="w-9 shrink-0" aria-hidden />

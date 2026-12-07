@@ -22,6 +22,7 @@ export function ThreatBrief({
   triage,
   executor,
   ready,
+  cite,
   onToggle,
   onGround,
 }: {
@@ -31,6 +32,7 @@ export function ThreatBrief({
   triage: TriageResult | null;
   executor: string | null;
   ready: boolean;
+  cite: string | null;
   onToggle: () => void;
   onGround: () => void;
 }) {
@@ -101,6 +103,7 @@ export function ThreatBrief({
             {ready ? "Auto-Pilot live and ready" : "Auto-Pilot is simulated until the executor and Jupiter are both set"}
           </p>
           {executor && <p className="overflow-x-auto font-mono text-xs whitespace-nowrap text-slate">Executor {executor}</p>}
+          {cite && <p className="overflow-x-auto font-mono text-xs whitespace-nowrap text-slate">{cite}</p>}
         </div>
       )}
     </div>
