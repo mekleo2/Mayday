@@ -88,8 +88,8 @@ export function ThreatBrief({
       {triage && (
         <div className="mt-3 rounded-xl bg-[#191C22] p-3">
           <p className="text-sm font-medium text-amber">
-            {triage.verdict === "EJECT_NOW" ? "High risk" : triage.verdict === "WATCH" ? "Watch" : "Safe"} · exit into{" "}
-            {triage.landingPad} · {triage.groundedBy === "grok" ? "Grok" : "Local check"}
+            {triage.verdict === "EJECT_NOW" ? "High risk" : triage.verdict === "WATCH" ? "Watch" : "Safe"} · exit into {pad} ·{" "}
+            {triage.groundedBy === "grok" ? "Grok" : "Local check"}
           </p>
           <p className="mt-2 text-sm leading-relaxed">{soften(triage.rationale, holding.score, threshold)}</p>
           <ul className="mt-3 space-y-1.5">
