@@ -1,7 +1,10 @@
+import { installBrowserBuffer } from "@/lib/buffer-polyfill";
 import { createRootRoute, HeadContent, Outlet, Scripts } from "@tanstack/react-router";
 import { AuthProvider } from "@/lib/auth/provider";
 import { PreviewHostBridge } from "@/components/preview-host-bridge";
 import appCss from "../styles.css?url";
+
+installBrowserBuffer();
 
 const APP_NAME = "Mayday — Non-Custodial Solana Rescue & 24/7 Auto-Pilot";
 const APP_DESCRIPTION =
