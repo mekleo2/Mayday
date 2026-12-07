@@ -1,4 +1,3 @@
-import { installBrowserBuffer } from "@/lib/buffer-polyfill";
 import {
   TOKEN_2022_PROGRAM_ID_STR,
   TOKEN_PROGRAM_ID_STR,
@@ -39,7 +38,10 @@ export type ApproveLeg = {
 const MAX_APPROVES_PER_TX = 8;
 
 async function solana() {
-  installBrowserBuffer();
+  if (!import.meta.env.SSR) {
+    const { installBrowserBuffer } = await import("@/lib/buffer-polyfill");
+    installBrowserBuffer();
+  }
   const web3 = await import("@solana/web3.js");
   const spl = await import("@solana/spl-token");
   return { web3, spl };
