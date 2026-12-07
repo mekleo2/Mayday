@@ -18,7 +18,17 @@ import { dirname, join } from "node:path";
 import pg from "pg";
 import { pendingMigrations } from "./migration-plan.mjs";
 
-const databaseUrl = process.env.DATABASE_URL;
+function verifyFullSsl(url) {
+  if (!url) return url;
+  if (/sslmode=verify-full\b/.test(url)) return url;
+  if (/sslmode=(require|prefer|verify-ca)\b/.test(url)) {
+    return url.replace(/sslmode=(require|prefer|verify-ca)\b/, "sslmode=verify-full");
+  }
+  if (/sslmode=/.test(url) || /\/\/(?:[^@/]+@)?(localhost|127\.0\.0\.1)(?::|\/|$)/.test(url)) return url;
+  return `${url}${url.includes("?") ? "&" : "?"}sslmode=verify-full`;
+}
+
+const databaseUrl = verifyFullSsl(process.env.DATABASE_URL);
 if (!databaseUrl) {
   console.log(
     "[migrate] DATABASE_URL not set — skipping (the PGLite fallback migrates itself).",

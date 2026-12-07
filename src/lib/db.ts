@@ -7,8 +7,18 @@ export type DbSource = "neon" | "pglite";
 // "unset" — otherwise production would silently run on the PGLite fallback.
 const rawDatabaseUrl =
   typeof process !== "undefined" ? process.env.DATABASE_URL : undefined;
-const databaseUrl =
-  rawDatabaseUrl && rawDatabaseUrl.trim() ? rawDatabaseUrl : undefined;
+const databaseUrl = verifyFullSsl(rawDatabaseUrl && rawDatabaseUrl.trim() ? rawDatabaseUrl : undefined);
+
+/** Keep pg's current strict TLS check. `require` will mean less in pg v9. */
+export function verifyFullSsl(url: string | undefined) {
+  if (!url) return undefined;
+  if (/sslmode=verify-full\b/.test(url)) return url;
+  if (/sslmode=(require|prefer|verify-ca)\b/.test(url)) {
+    return url.replace(/sslmode=(require|prefer|verify-ca)\b/, "sslmode=verify-full");
+  }
+  if (/sslmode=/.test(url) || /\/\/(?:[^@/]+@)?(localhost|127\.0\.0\.1)(?::|\/|$)/.test(url)) return url;
+  return `${url}${url.includes("?") ? "&" : "?"}sslmode=verify-full`;
+}
 
 /**
  * Active backend: real **Neon** when `DATABASE_URL` is set (deployed / configured
