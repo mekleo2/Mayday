@@ -14,6 +14,7 @@ export {
 } from "@/lib/seat/delegate-policy";
 
 export function browserRpc() {
+  if (typeof window !== "undefined") return new URL("/api/solana/rpc", window.location.origin).toString();
   const fromEnv = import.meta.env.VITE_SOLANA_RPC_URL;
   return typeof fromEnv === "string" && fromEnv.trim() ? fromEnv.trim() : "https://api.mainnet-beta.solana.com";
 }

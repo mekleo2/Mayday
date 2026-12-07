@@ -14,6 +14,7 @@ import { Route as ActionsDotjsonRouteImport } from './routes/actions[.]json'
 import { Route as EjectIdRouteImport } from './routes/eject/$id'
 import { Route as ApiActionsEjectRouteImport } from './routes/api/actions/eject'
 import { Route as ApiAutopilotTickRouteImport } from './routes/api/autopilot/tick'
+import { Route as ApiSolanaRpcRouteImport } from './routes/api/solana/rpc'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -40,6 +41,11 @@ const ApiAutopilotTickRoute = ApiAutopilotTickRouteImport.update({
   path: '/api/autopilot/tick',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiSolanaRpcRoute = ApiSolanaRpcRouteImport.update({
+  id: '/api/solana/rpc',
+  path: '/api/solana/rpc',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -47,6 +53,7 @@ export interface FileRoutesByFullPath {
   '/eject/$id': typeof EjectIdRoute
   '/api/actions/eject': typeof ApiActionsEjectRoute
   '/api/autopilot/tick': typeof ApiAutopilotTickRoute
+  '/api/solana/rpc': typeof ApiSolanaRpcRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -54,6 +61,7 @@ export interface FileRoutesByTo {
   '/eject/$id': typeof EjectIdRoute
   '/api/actions/eject': typeof ApiActionsEjectRoute
   '/api/autopilot/tick': typeof ApiAutopilotTickRoute
+  '/api/solana/rpc': typeof ApiSolanaRpcRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -62,6 +70,7 @@ export interface FileRoutesById {
   '/eject/$id': typeof EjectIdRoute
   '/api/actions/eject': typeof ApiActionsEjectRoute
   '/api/autopilot/tick': typeof ApiAutopilotTickRoute
+  '/api/solana/rpc': typeof ApiSolanaRpcRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -71,6 +80,7 @@ export interface FileRouteTypes {
     | '/eject/$id'
     | '/api/actions/eject'
     | '/api/autopilot/tick'
+    | '/api/solana/rpc'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -78,6 +88,7 @@ export interface FileRouteTypes {
     | '/eject/$id'
     | '/api/actions/eject'
     | '/api/autopilot/tick'
+    | '/api/solana/rpc'
   id:
     | '__root__'
     | '/'
@@ -85,6 +96,7 @@ export interface FileRouteTypes {
     | '/eject/$id'
     | '/api/actions/eject'
     | '/api/autopilot/tick'
+    | '/api/solana/rpc'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -93,6 +105,7 @@ export interface RootRouteChildren {
   EjectIdRoute: typeof EjectIdRoute
   ApiActionsEjectRoute: typeof ApiActionsEjectRoute
   ApiAutopilotTickRoute: typeof ApiAutopilotTickRoute
+  ApiSolanaRpcRoute: typeof ApiSolanaRpcRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -132,6 +145,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiAutopilotTickRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/solana/rpc': {
+      id: '/api/solana/rpc'
+      path: '/api/solana/rpc'
+      fullPath: '/api/solana/rpc'
+      preLoaderRoute: typeof ApiSolanaRpcRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -141,6 +161,7 @@ const rootRouteChildren: RootRouteChildren = {
   EjectIdRoute: EjectIdRoute,
   ApiActionsEjectRoute: ApiActionsEjectRoute,
   ApiAutopilotTickRoute: ApiAutopilotTickRoute,
+  ApiSolanaRpcRoute: ApiSolanaRpcRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

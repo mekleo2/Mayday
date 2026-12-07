@@ -1,0 +1,62 @@
+import { createFileRoute } from "@tanstack/react-router";
+import { rpcUrl } from "@/lib/seat/token-balance";
+
+const ALLOWED = new Set([
+  "getAccountInfo",
+  "getMultipleAccounts",
+  "getTokenAccountBalance",
+  "getLatestBlockhash",
+  "sendTransaction",
+  "getSignatureStatuses",
+  "getTransaction",
+  "getFeeForMessage",
+  "simulateTransaction",
+  "getSlot",
+  "getBlockHeight",
+  "getMinimumBalanceForRentExemption",
+]);
+
+function allowed(body: unknown) {
+  const rows = Array.isArray(body) ? body : [body];
+  if (rows.length === 0 || rows.length > 16) return false;
+  return rows.every((row) => {
+    if (!row || typeof row !== "object" || !("method" in row)) return false;
+    return ALLOWED.has(String((row as { method: unknown }).method));
+  });
+}
+
+export const Route = createFileRoute("/api/solana/rpc")({
+  server: {
+    handlers: {
+      POST: async ({ request }) => {
+        const body = await request.json().catch(() => null);
+        const id = body && typeof body === "object" && "id" in body ? (body as { id: unknown }).id : null;
+        if (!allowed(body)) {
+          return Response.json(
+            { jsonrpc: "2.0", id, error: { code: -32601, message: "Method not allowed." } },
+            { status: 400, headers: { "cache-control": "no-store" } },
+          );
+        }
+        try {
+          const upstream = await fetch(rpcUrl(), {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(body),
+            signal: AbortSignal.timeout(12_000),
+          });
+          const text = await upstream.text();
+          return new Response(text, {
+            status: upstream.ok ? 200 : upstream.status,
+            headers: { "content-type": "application/json", "cache-control": "no-store" },
+          });
+        } catch (err) {
+          const message = err instanceof Error ? err.message : "Solana RPC proxy failed.";
+          return Response.json(
+            { jsonrpc: "2.0", id, error: { code: -32000, message } },
+            { status: 502, headers: { "cache-control": "no-store" } },
+          );
+        }
+      },
+    },
+  },
+});
