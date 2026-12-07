@@ -396,6 +396,10 @@ async function listArmed(id?: string) {
   );
 }
 
+export async function countArmedGuards() {
+  return (await listArmed()).length;
+}
+
 function finite(value: unknown, fallback: number) {
   const next = Number(value);
   return Number.isFinite(next) ? next : fallback;
