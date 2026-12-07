@@ -10,7 +10,7 @@ import { ThreatBrief } from "@/components/cockpit/ThreatBrief";
 import type { SeatWallet } from "@/components/wallet/seat-wallet";
 import { LANDING_PADS, type Pad } from "@/lib/seat/constants";
 import { refreshLiveDelta } from "@/lib/seat/delta.functions";
-import { baseHoldings, overlayRug, replayHoldings } from "@/lib/seat/holdings";
+import { baseHoldings, overlayRug } from "@/lib/seat/holdings";
 import { executeEject, planEject } from "@/lib/seat/jupiter.functions";
 import { archivedRwa, type RwaChanges } from "@/lib/seat/parachute";
 import { previewFlightRecord, scoreHolding } from "@/lib/seat/risk-engine";
@@ -118,9 +118,9 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
   }, [seat.demo, seat.publicKey]);
 
   const tape = useMemo(() => {
-    if (!liveHoldings) return replay ? replayHoldings() : baseHoldings();
-    return replay ? overlayRug(liveHoldings) : liveHoldings;
-  }, [liveHoldings, replay]);
+    const source = liveHoldings ?? baseHoldings();
+    return replay ? overlayRug(source, selectedId) : source;
+  }, [liveHoldings, replay, selectedId]);
 
   const holdings = useMemo(
     () => tape.map((holding) => scoreHolding(holding, flight.threshold)),
@@ -140,15 +140,7 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
   }, [selected.id, replay]);
 
   function armReplay() {
-    setReplay((on) => {
-      const next = !on;
-      if (next) {
-        const pool = liveHoldings ?? [];
-        const largest = [...pool].sort((a, b) => b.usdValue - a.usdValue)[0];
-        setSelectedId(largest?.id ?? "claw");
-      }
-      return next;
-    });
+    setReplay((on) => !on);
   }
 
   async function ground() {

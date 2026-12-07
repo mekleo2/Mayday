@@ -111,14 +111,12 @@ export function replayHoldings(): Holding[] {
   ];
 }
 
-/** Replay the archived collapse onto the largest live position so the red alert still fires. */
-export function overlayRug(holdings: Holding[]): Holding[] {
+/** Replay the archived collapse onto the selected holding so the red alert fires there. */
+export function overlayRug(holdings: Holding[], selectedId?: string): Holding[] {
   if (holdings.length === 0) return replayHoldings();
   const rug = replayHoldings()[0];
-  let index = 0;
-  holdings.forEach((holding, i) => {
-    if (holding.usdValue > holdings[index].usdValue) index = i;
-  });
+  const found = selectedId ? holdings.findIndex((holding) => holding.id === selectedId) : -1;
+  const index = found >= 0 ? found : 0;
   return holdings.map((holding, i) =>
     i === index
       ? {
