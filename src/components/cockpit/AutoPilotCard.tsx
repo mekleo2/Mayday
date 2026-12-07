@@ -7,7 +7,7 @@ import { TOKEN_PROGRAM_ID_STR, delegationBlockReason } from "@/lib/seat/delegate
 import type { RwaChanges } from "@/lib/seat/parachute";
 import type { Holding, Receipt } from "@/lib/seat/types";
 
-type Busy = "arm" | "arm-all" | "disarm" | "drill" | null;
+type Busy = "arm" | "arm-all" | "arm-selected" | "disarm" | "drill" | null;
 
 function messageOf(err: unknown) {
   if (err instanceof Error && err.message) return err.message;
@@ -66,6 +66,7 @@ export function AutoPilotCard({
   const [broadcastReady, setBroadcastReady] = useState(false);
   const [mismatch, setMismatch] = useState(false);
   const [busy, setBusy] = useState<Busy>(null);
+  const [picked, setPicked] = useState<Record<string, boolean>>({});
   const [error, setError] = useState<string | null>(null);
   const blocked = delegationBlockReason(holding.mint);
   const armed = guard?.status === "ARMED";
@@ -205,20 +206,16 @@ export function AutoPilotCard({
     }
   }
 
-  async function armAll() {
+  async function armMany(open: Holding[], kind: "arm-all" | "arm-selected") {
     if (!wallet) {
       onNote("Connect a wallet or use Demo Wallet before arming Auto-Pilot.");
       return;
     }
-    const open = [...armable]
-      .filter((row) => roster[row.mint] !== "ARMED" && roster[row.mint] !== "EXECUTING")
-      .sort((a, b) => b.usdValue - a.usdValue)
-      .slice(0, 8);
     if (open.length === 0) {
-      onNote("Every non-safe-haven holding is already armed.");
+      onNote(kind === "arm-selected" ? "Tick the tokens you want watched, then arm selected." : "Every non-safe-haven holding is already armed.");
       return;
     }
-    setBusy("arm-all");
+    setBusy(kind);
     setError(null);
     try {
       let approveSignature: string | null = null;
@@ -308,6 +305,19 @@ export function AutoPilotCard({
     } finally {
       setBusy(null);
     }
+  }
+
+  function armAll() {
+    const open = [...armable]
+      .filter((row) => roster[row.mint] !== "ARMED" && roster[row.mint] !== "EXECUTING")
+      .sort((a, b) => b.usdValue - a.usdValue)
+      .slice(0, 8);
+    return armMany(open, "arm-all");
+  }
+
+  function armSelected() {
+    const open = unarmedTop.filter((row) => picked[row.mint]).slice(0, 8);
+    return armMany(open, "arm-selected");
   }
 
   async function disarm() {
@@ -401,8 +411,31 @@ export function AutoPilotCard({
       )}
       {armable.length > 8 && (
         <p className="mt-2 font-mono text-xs leading-relaxed text-slate">
-          One signature arms the top 8 by USD. {armable.length - 8} smaller holdings stay on the manual switch.
+          One signature arms up to 8. {armable.length - 8} smaller holdings stay on the manual switch.
         </p>
+      )}
+      {unarmedTop.length > 0 && (
+        <div className="mt-3">
+          <p className="font-mono text-xs leading-relaxed text-slate">
+            Tick a few, then arm selected. The token open on the left uses your parachute. The rest land in USDC.
+          </p>
+          <ul className="mt-2 flex flex-col gap-1">
+            {unarmedTop.map((row) => (
+              <li key={row.mint}>
+                <label className="flex min-h-11 items-center gap-2 font-mono text-xs">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(picked[row.mint])}
+                    disabled={locked}
+                    onChange={() => setPicked((prev) => ({ ...prev, [row.mint]: !prev[row.mint] }))}
+                  />
+                  <span className="text-hud">${row.symbol}</span>
+                  <span className="text-slate">${Math.round(row.usdValue)}</span>
+                </label>
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
       {armed && guard && (
         <div className="mt-3 border border-emerald px-2 py-2">
@@ -434,6 +467,14 @@ export function AutoPilotCard({
       )}
       {blocked && <p className="mt-2 font-mono text-xs leading-relaxed text-amber">{blocked}</p>}
       {error && <p className="mt-2 font-mono text-xs leading-relaxed text-amber">{error}</p>}
+      <button
+        type="button"
+        onClick={armSelected}
+        disabled={locked || !unarmedTop.some((row) => picked[row.mint])}
+        className="mt-3 min-h-11 w-full border border-cyan font-mono text-xs tracking-widest text-cyan disabled:opacity-50"
+      >
+        {busy === "arm-selected" ? "ARMING SELECTED…" : "ARM SELECTED (1-SIGNATURE)"}
+      </button>
       <button
         type="button"
         onClick={armAll}
