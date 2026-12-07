@@ -6,6 +6,7 @@ import appCss from "../styles.css?url";
 const APP_NAME = "Mayday — Non-Custodial Solana Rescue & 24/7 Auto-Pilot";
 const APP_DESCRIPTION =
   "Non-custodial Solana rescue. Eject collapsing micro-caps into tokenized RWAs, or arm a 24/7 Auto-Pilot Guard.";
+const APP_URL = String(import.meta.env.VITE_APP_URL || "https://mayday-one-iota.vercel.app").replace(/\/+$/, "");
 
 export const Route = createRootRoute({
   head: () => ({
@@ -17,9 +18,12 @@ export const Route = createRootRoute({
       { property: "og:title", content: APP_NAME },
       { property: "og:description", content: APP_DESCRIPTION },
       { property: "og:type", content: "website" },
+      { property: "og:url", content: APP_URL },
+      { property: "og:image", content: `${APP_URL}/og.png` },
       { name: "twitter:card", content: "summary_large_image" },
       { name: "twitter:title", content: APP_NAME },
       { name: "twitter:description", content: APP_DESCRIPTION },
+      { name: "twitter:image", content: `${APP_URL}/og.png` },
       { name: "theme-color", content: "#05070A" },
     ],
     links: [

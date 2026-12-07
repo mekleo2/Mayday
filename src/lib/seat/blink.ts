@@ -9,6 +9,27 @@ export type BlinkQuery = {
   mint: string;
 };
 
+export function bareBlinkPayload(origin: string) {
+  const mintField = { name: "mint", label: "Paste SPL token mint address", required: true };
+  const pads = ["USDC", "GLDx", "SPYx", "NVDAx"] as const;
+  return {
+    type: "action",
+    icon: `${origin}/og.png`,
+    title: "Mayday — Emergency Wallet Rescue",
+    description:
+      "Non-custodial Solana emergency exit. Enter any SPL token mint to route an immediate Jupiter rescue swap into USDC or tokenized RWAs — you sign in your wallet.",
+    label: "Rescue Token",
+    links: {
+      actions: pads.map((pad) => ({
+        type: "transaction",
+        label: pad === "USDC" ? "Rescue into USDC" : `Rescue into ${pad}`,
+        href: `${origin}/api/actions/eject?mint={mint}&pad=${pad}`,
+        parameters: [mintField],
+      })),
+    },
+  };
+}
+
 export function blinkPayload(origin: string, q: BlinkQuery) {
   const pad = LANDING_PADS[q.pad];
   const params = new URLSearchParams({
@@ -21,7 +42,7 @@ export function blinkPayload(origin: string, q: BlinkQuery) {
   });
   return {
     type: "action",
-    icon: `${origin}/og.jpg`,
+    icon: `${origin}/og.png`,
     title: "Mayday — Emergency Wallet Rescue",
     description: `Structural score ${q.score}. $${q.saved} saved versus holding. Non-custodial — you sign. Landing mint ${pad.mint}.`,
     label: "Mayday — Emergency Wallet Rescue",
@@ -41,7 +62,7 @@ export function completedPayload(origin: string, q: BlinkQuery) {
   const pad = LANDING_PADS[q.pad];
   return {
     type: "completed",
-    icon: `${origin}/og.jpg`,
+    icon: `${origin}/og.png`,
     title: `Ripcord staged · ${pad.ticker}`,
     description: `No key is held on the server. Open /eject/${q.id} to confirm the Black Box, or sign a Jupiter Swap V2 route from your wallet in the cockpit.`,
   };

@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { blinkPayload, completedPayload, type BlinkQuery } from "@/lib/seat/blink";
+import { bareBlinkPayload, blinkPayload, completedPayload, type BlinkQuery } from "@/lib/seat/blink";
 import { BASE58_RE, LANDING_PADS, PADS, type Pad } from "@/lib/seat/constants";
 import { buildOrder } from "@/lib/seat/jupiter";
 import { isArchivedMint } from "@/lib/seat/holdings";
@@ -40,10 +40,14 @@ function originOf(request: Request) {
 export const Route = createFileRoute("/api/actions/eject")({
   server: {
     handlers: {
-      OPTIONS: async () => new Response(null, { status: 204, headers }),
+      OPTIONS: async () => new Response(null, { status: 200, headers }),
       GET: async ({ request }) => {
         const url = new URL(request.url);
-        return Response.json(blinkPayload(originOf(request), readQuery(url)), { headers });
+        const origin = originOf(request);
+        if (!url.searchParams.get("mint")?.trim()) {
+          return Response.json(bareBlinkPayload(origin), { headers });
+        }
+        return Response.json(blinkPayload(origin, readQuery(url)), { headers });
       },
       POST: async ({ request }) => {
         const url = new URL(request.url);
