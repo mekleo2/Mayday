@@ -1,24 +1,29 @@
 import { compactMoney, money } from "@/components/cockpit/format";
 import type { AutoPilotStatus } from "@/lib/seat/autopilot.types";
 import { delegationBlockReason } from "@/lib/seat/delegate-policy";
+import { poolRiskLabel } from "@/lib/seat/risk-engine";
 import type { ScoredHolding } from "@/lib/seat/types";
 
-function tone(v: ScoredHolding["verdict"]) {
-  if (v === "EJECT_NOW") return "bg-red/15 text-red";
-  if (v === "WATCH") return "bg-amber/15 text-amber";
+function tone(h: ScoredHolding) {
+  const label = poolRiskLabel(h);
+  if (label === "Thin pool" || label === "High risk") return "bg-red/15 text-red";
+  if (label === "Watch") return "bg-amber/15 text-amber";
   return "bg-emerald/15 text-emerald";
 }
 
-function bar(v: ScoredHolding["verdict"]) {
-  if (v === "EJECT_NOW") return "bg-red";
-  if (v === "WATCH") return "bg-amber";
+function bar(h: ScoredHolding) {
+  const label = poolRiskLabel(h);
+  if (label === "Thin pool" || label === "High risk") return "bg-red";
+  if (label === "Watch") return "bg-amber";
   return "bg-emerald";
 }
 
-function label(v: ScoredHolding["verdict"]) {
-  if (v === "EJECT_NOW") return "High risk";
-  if (v === "WATCH") return "Watch";
-  return "Safe";
+function watchBadge(status: AutoPilotStatus | undefined) {
+  if (status === "ARMED" || status === "EXECUTING") return { text: "Protected", className: "text-emerald" };
+  if (status === "EXECUTED") return { text: "Exited", className: "text-emerald" };
+  if (status === "POOL_GONE") return { text: "Pool gone", className: "text-amber" };
+  if (status === "RETRY_EXHAUSTED") return { text: "Stopped", className: "text-amber" };
+  return null;
 }
 
 export function RiskRadar({
@@ -52,6 +57,7 @@ export function RiskRadar({
           const active = h.id === selectedId;
           const canArm = !delegationBlockReason(h.mint);
           const watching = watched[h.mint] === "ARMED" || watched[h.mint] === "EXECUTING";
+          const badge = watchBadge(watched[h.mint]);
           return (
             <li key={h.id} className={`flex border-t border-white/10 ${active ? "bg-white/[0.03]" : ""}`}>
               {canArm ? (
@@ -80,12 +86,12 @@ export function RiskRadar({
                     <p className="truncate text-sm text-slate">{h.name}</p>
                   </div>
                   <div className="flex shrink-0 flex-col items-end gap-1">
-                    <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${tone(h.verdict)}`}>{label(h.verdict)}</span>
-                    {watching && <span className="text-xs font-medium text-emerald">Protected</span>}
+                    <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${tone(h)}`}>{poolRiskLabel(h)}</span>
+                    {badge && <span className={`text-xs font-medium ${badge.className}`}>{badge.text}</span>}
                   </div>
                 </div>
                 <div className="h-1 overflow-hidden rounded-full bg-white/10">
-                  <div className={`h-full rounded-full ${bar(h.verdict)}`} style={{ width: `${h.score}%` }} />
+                  <div className={`h-full rounded-full ${bar(h)}`} style={{ width: `${h.score}%` }} />
                 </div>
                 <p className="font-mono text-xs tabular-nums text-slate">
                   {money(h.usdValue)} · {compactMoney(h.liquidityUsd)} liq

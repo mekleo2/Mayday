@@ -13,7 +13,7 @@ import { refreshLiveDelta } from "@/lib/seat/delta.functions";
 import { baseHoldings, overlayRug } from "@/lib/seat/holdings";
 import { executeEject, planEject } from "@/lib/seat/jupiter.functions";
 import { archivedRwa, type RwaChanges } from "@/lib/seat/parachute";
-import { previewFlightRecord, scoreHolding } from "@/lib/seat/risk-engine";
+import { poolRiskLabel, previewFlightRecord, scoreHolding } from "@/lib/seat/risk-engine";
 import { readSquadron, recordEject } from "@/lib/seat/squadron";
 import { recordSquadron, reviseSquadronSaved, squadronTotals } from "@/lib/seat/squadron.functions";
 import { runTriage } from "@/lib/seat/triage.functions";
@@ -397,11 +397,22 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
     (row) => armRoster[row.mint] === "ARMED" || armRoster[row.mint] === "EXECUTING",
   ).length;
   const statusLine =
-    selected.verdict === "EJECT_NOW"
-      ? "Liquidity looks stressed. Exit now, or turn on Auto-Protect so Mayday can leave if it gets worse."
-      : selected.verdict === "WATCH"
-        ? "This token needs a closer look. Turn on Auto-Protect to exit automatically if a rug starts."
-        : "Healthy liquidity. Turn on Auto-Protect to exit automatically if a rug starts.";
+    selected.liquidityUsd < 1000
+      ? "Pool liquidity is almost gone — this token may not be exitable."
+      : selected.liquidityUsd < 10_000
+        ? "Thin liquidity. Turn on Auto-Protect for a tighter exit band if volume drops."
+        : selected.verdict === "EJECT_NOW"
+          ? "Liquidity looks stressed. Exit now, or turn on Auto-Protect so Mayday can leave if it gets worse."
+          : selected.verdict === "WATCH"
+            ? "This token needs a closer look. Turn on Auto-Protect to exit automatically if a rug starts."
+            : "Healthy liquidity. Turn on Auto-Protect to exit automatically if a rug starts.";
+  const selectedLabel = poolRiskLabel(selected);
+  const selectedTone =
+    selectedLabel === "Thin pool" || selectedLabel === "High risk"
+      ? "bg-red/15 text-red"
+      : selectedLabel === "Watch"
+        ? "bg-amber/15 text-amber"
+        : "bg-emerald/15 text-emerald";
 
   return (
     <div className="min-h-screen">
@@ -488,11 +499,9 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
               <p className="text-sm text-slate">{selected.name}</p>
             </div>
             <p
-              className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-medium ${
-                selected.verdict === "EJECT_NOW" ? "bg-red/15 text-red" : selected.verdict === "WATCH" ? "bg-amber/15 text-amber" : "bg-emerald/15 text-emerald"
-              }`}
+              className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-medium ${selectedTone}`}
             >
-              Score {selected.score} · {selected.verdict === "EJECT_NOW" ? "High risk" : selected.verdict === "WATCH" ? "Watch" : "Safe"}
+              Score {selected.score} · {selectedLabel}
             </p>
           </div>
           <p className="mt-3 text-sm leading-relaxed text-slate">{statusLine}</p>

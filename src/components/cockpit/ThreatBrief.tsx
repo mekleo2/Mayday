@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { WEIGHTS, type Pad } from "@/lib/seat/constants";
+import { poolRiskLabel } from "@/lib/seat/risk-engine";
 import { blinkPageUrl } from "@/lib/seat/blink";
 import { compactMoney, shortMint } from "@/components/cockpit/format";
 import type { ScoredHolding, TriageResult } from "@/lib/seat/types";
@@ -90,7 +91,7 @@ export function ThreatBrief({
       {triage && (
         <div className="mt-3 rounded-xl bg-[#191C22] p-3">
           <p className="text-sm font-medium text-amber">
-            {triage.verdict === "EJECT_NOW" ? "High risk" : triage.verdict === "WATCH" ? "Watch" : "Safe"} · exit into {pad} ·{" "}
+            {poolRiskLabel(holding)} · Suggested exit: {pad} ·{" "}
             {triage.groundedBy === "grok" ? "Grok" : "Local check"}
           </p>
           <p className="mt-2 text-sm leading-relaxed">{soften(triage.rationale, holding.score, threshold)}</p>

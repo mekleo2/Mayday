@@ -48,14 +48,30 @@ export function verdictFor(score: number, threshold: number): Verdict {
 
 export function scoreHolding(h: Holding, threshold: number): ScoredHolding {
   const signals = scoreSignals(h);
-  const score = structuralScore(signals);
+  let score = structuralScore(signals);
+  let verdict = verdictFor(score, threshold);
+  if (h.liquidityUsd < 1000) {
+    score = Math.max(score, 75);
+    verdict = "EJECT_NOW";
+  } else if (h.liquidityUsd < 10_000) {
+    score = Math.max(score, 45);
+    verdict = verdictFor(score, threshold);
+    if (verdict === "HOLD") verdict = "WATCH";
+  }
   return {
     ...h,
     signals,
     score,
-    shouldAlert: score >= threshold,
-    verdict: verdictFor(score, threshold),
+    shouldAlert: verdict !== "HOLD",
+    verdict,
   };
+}
+
+export function poolRiskLabel(h: { liquidityUsd: number; verdict: Verdict }) {
+  if (h.liquidityUsd < 1000) return "Thin pool";
+  if (h.verdict === "EJECT_NOW") return "High risk";
+  if (h.liquidityUsd < 10_000 || h.verdict === "WATCH") return "Watch";
+  return "Safe";
 }
 
 /** Archived pilot record used until a CoinGecko Analyst key can read the wallet. */

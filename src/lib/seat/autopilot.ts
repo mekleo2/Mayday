@@ -858,10 +858,11 @@ async function evaluateTape(row: GuardRow): Promise<AutoPilotTrigger> {
   const pool = row.poolAddress ? (pools.find((item) => item.address === row.poolAddress) ?? null) : (pools[0] ?? null);
   const liquidity = pool && Number.isFinite(pool.reserveUsd) ? pool.reserveUsd : null;
   const scored = scoreHolding(mergeHolding(row, pool), row.threshold);
+  const knownDead = liquidity != null && liquidity < 1000;
   const decision = decideTape(await tapeOf(row), {
     quote,
     liquidityUsd: liquidity,
-    scoreBreach: scored.verdict === "EJECT_NOW",
+    scoreBreach: scored.verdict === "EJECT_NOW" && !knownDead && row.badQuoteStreak === 0,
     now: new Date().toISOString(),
   });
   const exitUsd = quote.status === "ok" ? quote.exitUsd.toFixed(4) : quote.status;

@@ -1,11 +1,37 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { type Pad } from "@/lib/seat/constants";
+import { LANDING_PADS, type Pad } from "@/lib/seat/constants";
 import { armAutoPilot, armAutoPilotBatch, disarmAutoPilot, readAutoPilot, triggerAutoPilot } from "@/lib/seat/autopilot.functions";
 import type { AutoPilotStatus, AutoPilotView } from "@/lib/seat/autopilot.types";
 import { TOKEN_PROGRAM_ID_STR, delegationBlockReason } from "@/lib/seat/delegate-policy";
 import type { RwaChanges } from "@/lib/seat/parachute";
 import { triggerLabel } from "@/lib/seat/tape";
 import type { Holding, Receipt } from "@/lib/seat/types";
+
+function receiptFromGuard(guard: AutoPilotView, holding: Holding): Receipt {
+  const exitUsd = Math.max(0, Math.round(holding.usdValue));
+  return {
+    id: `apr-${guard.symbol}-${guard.id}`.slice(0, 80),
+    symbol: guard.symbol,
+    mint: guard.mint,
+    exitUsd,
+    heldCounterfactualUsd: exitUsd,
+    savedUsd: 0,
+    savedPct: 0,
+    pad: guard.parachutePad,
+    padMint: LANDING_PADS[guard.parachutePad].mint,
+    score: "score" in holding && typeof holding.score === "number" ? holding.score : 0,
+    signature: guard.signature ?? "executed",
+    at: new Date().toISOString(),
+    demo: guard.demo,
+    note: guard.note ?? "AUTO-PILOT RESCUE",
+    inputPriceUsd: null,
+    padPriceUsd: null,
+    liveHeldUsd: null,
+    liveLandedUsd: null,
+    liveSavedUsd: null,
+    solscan: guard.solscan,
+  };
+}
 
 type Busy = "arm" | "arm-all" | "arm-selected" | "disarm" | "drill" | null;
 
@@ -111,42 +137,70 @@ export function AutoPilotCard({
     void armAll();
   }, [armAllTick]);
 
+  const seenStatus = useRef<Record<string, AutoPilotStatus>>({});
+  const onRescueRef = useRef(onRescue);
+  onRescueRef.current = onRescue;
+
   useEffect(() => {
     if (!wallet) {
       setGuard(null);
       setRoster({});
       setRosterReady(false);
+      seenStatus.current = {};
       return;
     }
     let cancel = false;
-    setError(null);
-    setRosterReady(false);
+    const address = wallet;
     const mints = Array.from(new Set([holding.mint, ...armable.map((row) => row.mint)]));
-    Promise.all(mints.map((mint) => readAutoPilot({ data: { walletAddress: wallet, mint } }).catch(() => null)))
-      .then((boards) => {
-        if (cancel) return;
-        const next: Record<string, AutoPilotStatus> = {};
-        boards.forEach((board, index) => {
-          const mint = mints[index];
-          if (!board) return;
-          if (board.guard) next[mint] = board.guard.status;
-          if (board.executorPublicKey) {
-            setExecutor(board.executorPublicKey);
-            setBroadcastReady(board.broadcastReady);
-            setMismatch(board.pubkeyMismatch);
-          }
-          if (mint === holding.mint) setGuard(board.guard);
-        });
-        setRoster(next);
-        setRosterReady(true);
-      })
-      .catch(() => {
-        if (!cancel) setError("Guard status unavailable.");
+
+    async function refresh() {
+      if (cancel) return;
+      if (!demo && document.visibilityState !== "visible") return;
+      const boards = await Promise.all(
+        mints.map((mint) => readAutoPilot({ data: { walletAddress: address, mint } }).catch(() => null)),
+      );
+      if (cancel) return;
+      const next: Record<string, AutoPilotStatus> = {};
+      boards.forEach((board, index) => {
+        const mint = mints[index];
+        if (!board) return;
+        if (board.executorPublicKey) {
+          setExecutor(board.executorPublicKey);
+          setBroadcastReady(board.broadcastReady);
+          setMismatch(board.pubkeyMismatch);
+        }
+        const status = board.guard?.status;
+        if (status) next[mint] = status;
+        if (board.guard && seenStatus.current[mint] && seenStatus.current[mint] !== "EXECUTED" && status === "EXECUTED") {
+          const row = armable.find((item) => item.mint === mint) ?? holding;
+          onRescueRef.current(receiptFromGuard(board.guard, row));
+        }
+        if (status) seenStatus.current[mint] = status;
+        if (mint === holding.mint) setGuard(board.guard);
       });
+      setRoster(next);
+      setRosterReady(true);
+    }
+
+    void refresh();
+    if (demo) {
+      return () => {
+        cancel = true;
+      };
+    }
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void refresh();
+    }, 15_000);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void refresh();
+    };
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       cancel = true;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [wallet, holding.mint, mintKey]);
+  }, [wallet, holding, armable, mintKey, demo]);
 
   function padFor(row: Holding): Pad {
     if (usdcSafe || row.mint !== holding.mint) return "USDC";
@@ -450,7 +504,7 @@ export function AutoPilotCard({
         </>
       )}
       {guard?.status === "POOL_GONE" && (
-        <p className="mt-3 text-sm text-amber">Pool liquidity is gone — tokens kept safely in your wallet</p>
+        <p className="mt-3 text-sm text-amber">Pool liquidity is gone — tokens kept safely in your wallet.</p>
       )}
       {guard?.status === "RETRY_EXHAUSTED" && (
         <p className="mt-3 text-sm text-amber">Rescue tried 3 times and stopped. Tokens stayed in your wallet.</p>
