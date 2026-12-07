@@ -155,15 +155,16 @@ export async function prepareExit(input: {
   wallet: string;
   mint: string;
   destination: Destination;
-  slippageBps: number;
+  slippageBps?: number;
   includeUnsignedTx: boolean;
   origin?: string;
   symbol?: string;
 }) {
   const raw = await rawSplBalance(input.wallet, input.mint);
   if (!raw || raw === "0") return { error: "That token balance is 0. Nothing to exit." };
+  const explicit = typeof input.slippageBps === "number" && Number.isFinite(input.slippageBps) ? Math.round(input.slippageBps) : undefined;
   const [quote, chain, board] = await Promise.all([
-    quoteExitTape(input.mint, raw, process.env.JUPITER_API_KEY?.trim()),
+    quoteExitTape(input.mint, raw, process.env.JUPITER_API_KEY?.trim(), explicit, input.wallet),
     finalizedBalances(input.wallet),
     walletOverview(input.wallet).catch(() => null),
   ]);
@@ -176,7 +177,7 @@ export async function prepareExit(input: {
     wallet: input.wallet,
     mints: [input.mint],
     destination: input.destination,
-    slippageBps: input.slippageBps,
+    slippageBps: explicit,
   });
   if (!signed.ok) return { error: signed.error };
   const symbol = input.symbol || known?.symbol || "TOKEN";
@@ -184,6 +185,7 @@ export async function prepareExit(input: {
   const exitUsd = usd2(quote.exitUsd);
   let unsignedTransactionBase64: string | undefined;
   let requestId: string | undefined;
+  let signedSlippage = { slippageBps: quote.slippageBps, slippageMode: quote.slippageMode };
   if (input.includeUnsignedTx) {
     const plan = await buildOrder({
       inputMint: input.mint,
@@ -192,10 +194,12 @@ export async function prepareExit(input: {
       taker: input.wallet,
       pad: input.destination,
       apiKey: process.env.JUPITER_API_KEY?.trim(),
+      slippageBps: explicit,
     });
     if (!plan.transaction || !plan.requestId) return { error: plan.error ?? "Jupiter did not return a signable swap." };
     unsignedTransactionBase64 = plan.transaction;
     requestId = plan.requestId;
+    signedSlippage = { slippageBps: plan.slippageBps, slippageMode: plan.slippageMode ?? quote.slippageMode };
   }
   const origin = (input.origin || appOrigin()).replace(/\/+$/, "");
   return {
@@ -210,7 +214,8 @@ export async function prepareExit(input: {
       uiAmount,
       destination: input.destination,
       estimatedOutputUsd: exitUsd,
-      slippageBps: input.slippageBps,
+      slippageBps: signedSlippage.slippageBps,
+      slippageMode: signedSlippage.slippageMode === "rtse" ? "dynamic/RTSE" : "fixed",
       executableExitUsd: exitUsd,
       exitable: true,
     },
@@ -258,6 +263,7 @@ export async function buildFreshApproval(token: string) {
     taker: intent.wallet,
     pad: destination,
     apiKey: process.env.JUPITER_API_KEY?.trim(),
+    slippageBps: intent.slippageBps,
   });
   if (!plan.transaction || !plan.requestId) return { error: plan.error ?? "Jupiter did not return a signable swap." };
   return { action: "exit" as const, transactionBase64: plan.transaction, requestId: plan.requestId };

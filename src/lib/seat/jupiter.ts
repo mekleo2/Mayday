@@ -14,45 +14,88 @@ type OrderBody = {
   outAmount?: string;
   router?: string;
   feeBps?: number;
+  slippageBps?: number;
   errorCode?: number | string;
   errorMessage?: string;
   error?: string;
 };
 
+export type SlippageMode = "rtse" | "fixed";
+
 export type ExitQuote =
-  | { status: "ok"; exitUsd: number }
+  | { status: "ok"; exitUsd: number; slippageBps: number | null; slippageMode: SlippageMode }
   | { status: "no_route" }
   | { status: "transient_error" };
 
+const RTSE_FALLBACK = [500, 800] as const;
+
+function reportedSlippage(order: OrderBody | null, fallback: number | null) {
+  return typeof order?.slippageBps === "number" && Number.isFinite(order.slippageBps) ? order.slippageBps : fallback;
+}
+
 /** Quote-only tape. A null transaction is a valid quote. Never used to sign. */
-export async function quoteExitTape(inputMint: string, amount: string, apiKey: string | undefined): Promise<ExitQuote> {
+export async function quoteExitTape(
+  inputMint: string,
+  amount: string,
+  apiKey: string | undefined,
+  slippageBps?: number,
+  taker?: string,
+): Promise<ExitQuote> {
   if (!apiKey || !/^\d+$/.test(amount) || amount === "0") return { status: "transient_error" };
+  const explicit = typeof slippageBps === "number" && Number.isFinite(slippageBps);
+  const attempts: Array<number | undefined> = explicit ? [Math.round(slippageBps)] : [undefined, ...RTSE_FALLBACK];
+  for (const bps of attempts) {
+    const result = await quoteOnce(inputMint, amount, apiKey, bps, taker);
+    if (result.outcome === "transient") return { status: "transient_error" };
+    if (result.outcome === "ok") {
+      return {
+        status: "ok",
+        exitUsd: result.exitUsd,
+        slippageBps: reportedSlippage(result.order, bps ?? null),
+        slippageMode: bps == null ? "rtse" : "fixed",
+      };
+    }
+    if (result.outcome === "no_route" || explicit) return { status: "no_route" };
+  }
+  return { status: "no_route" };
+}
+
+async function quoteOnce(
+  inputMint: string,
+  amount: string,
+  apiKey: string,
+  slippageBps: number | undefined,
+  taker?: string,
+) {
   const url = new URL(ORDER_URL);
   url.searchParams.set("inputMint", inputMint);
   url.searchParams.set("outputMint", LANDING_PADS.USDC.mint);
   url.searchParams.set("amount", amount);
-  url.searchParams.set("slippageBps", "300");
+  if (taker) url.searchParams.set("taker", taker);
+  if (slippageBps != null) url.searchParams.set("slippageBps", String(slippageBps));
   try {
     const res = await fetch(url, {
       headers: { "x-api-key": apiKey, accept: "application/json" },
       signal: AbortSignal.timeout(3000),
     });
-    if (res.status === 429 || res.status >= 500 || res.status === 408) return { status: "transient_error" };
+    if (res.status === 429 || res.status >= 500 || res.status === 408) return { outcome: "transient" as const };
     const text = await res.text();
     if (!res.ok) {
-      if (res.status === 400 && /taker|required|missing/i.test(text) && !/route/i.test(text)) {
-        return { status: "transient_error" };
+      if (res.status === 400 && /taker|required|missing/i.test(text) && !/route/i.test(text) && !/slippage/i.test(text)) {
+        return { outcome: "transient" as const };
       }
-      return { status: "no_route" };
+      if (/route/i.test(text) && !/slippage/i.test(text)) return { outcome: "no_route" as const };
+      return { outcome: "rejected" as const };
     }
     const order = JSON.parse(text) as OrderBody;
     const code = order.errorCode;
-    if (code !== undefined && code !== null && code !== 0 && code !== "0" && !order.outAmount) return { status: "no_route" };
     const raw = Number(order.outAmount);
-    if (!Number.isFinite(raw) || raw <= 0) return { status: "no_route" };
-    return { status: "ok", exitUsd: raw / 1e6 };
+    if (!Number.isFinite(raw) || raw <= 0 || (code !== undefined && code !== null && code !== 0 && code !== "0" && !order.outAmount)) {
+      return { outcome: "no_route" as const };
+    }
+    return { outcome: "ok" as const, exitUsd: raw / 1e6, order };
   } catch {
-    return { status: "transient_error" };
+    return { outcome: "transient" as const };
   }
 }
 
@@ -103,7 +146,7 @@ async function orderOnce(
   outputMint: string,
   amount: string,
   taker: string,
-  bps: number,
+  slippage: number | "rtse",
   apiKey: string,
 ): Promise<{ ok: boolean; status: number; order: OrderBody | null; note: string }> {
   const url = new URL(ORDER_URL);
@@ -111,7 +154,7 @@ async function orderOnce(
   url.searchParams.set("outputMint", outputMint);
   url.searchParams.set("amount", amount);
   url.searchParams.set("taker", taker);
-  url.searchParams.set("slippageBps", String(bps));
+  if (slippage !== "rtse") url.searchParams.set("slippageBps", String(slippage));
   const res = await fetch(url, {
     headers: { "x-api-key": apiKey, accept: "application/json" },
     signal: AbortSignal.timeout(12000),
@@ -155,7 +198,7 @@ export async function resolveRawAmount(owner: string, mint: string, hinted: stri
   return (await rawSplBalance(owner, mint)) ?? "";
 }
 
-/** Dead Man's Switch: 100 → 300 → 500 bps until /order returns a signable transaction. */
+/** RTSE by default. An explicit slippageBps overrides it. 500 then 800 only if RTSE is rejected. */
 export async function buildOrder(input: {
   inputMint: string;
   outputMint: string;
@@ -163,30 +206,37 @@ export async function buildOrder(input: {
   taker: string;
   pad: Pad;
   apiKey: string | undefined;
-}): Promise<EjectPlan> {
-  if (!input.apiKey) return { ...demoPlan(input.pad), error: "JUPITER_API_KEY missing" };
+  slippageBps?: number;
+}): Promise<EjectPlan & { slippageMode: SlippageMode | null }> {
+  if (!input.apiKey) return { ...demoPlan(input.pad), error: "JUPITER_API_KEY missing", slippageMode: null };
   if (!input.amount || input.amount === "0") {
-    return emptyPlan(input.pad, "No raw token balance for this mint.", false);
+    return { ...emptyPlan(input.pad, "No raw token balance for this mint.", false), slippageMode: null };
   }
+  const explicit = typeof input.slippageBps === "number" && Number.isFinite(input.slippageBps);
+  const attempts: Array<number | "rtse"> = explicit ? [Math.round(input.slippageBps!)] : ["rtse", ...RTSE_FALLBACK];
   const tiers: EjectTier[] = [];
   let last = "Jupiter could not build a transaction.";
-  for (const bps of SLIP_LADDER) {
+  for (const attempt of attempts) {
     try {
-      const attempt = await orderOnce(
-        input.inputMint,
-        input.outputMint,
-        input.amount,
-        input.taker,
-        bps,
-        input.apiKey,
-      );
-      if (!attempt.ok || !attempt.order || blocked(attempt.order)) {
-        last = attempt.note;
-        tiers.push({ bps, status: "rejected", note: attempt.note });
+      const result = await orderOnce(input.inputMint, input.outputMint, input.amount, input.taker, attempt, input.apiKey);
+      const mode: SlippageMode = attempt === "rtse" ? "rtse" : "fixed";
+      if (!result.ok || !result.order || blocked(result.order)) {
+        last = result.note;
+        tiers.push({
+          bps: attempt === "rtse" ? 0 : attempt,
+          status: "rejected",
+          note: attempt === "rtse" ? `RTSE rejected: ${result.note}` : result.note,
+        });
+        if (explicit) break;
         continue;
       }
-      const order = attempt.order;
-      tiers.push({ bps, status: "landed", note: attempt.note });
+      const order = result.order;
+      const slippageBps = reportedSlippage(order, attempt === "rtse" ? null : attempt);
+      tiers.push({
+        bps: slippageBps ?? 0,
+        status: "landed",
+        note: attempt === "rtse" ? `RTSE ${result.note}` : result.note,
+      });
       const prices = await markPrices(input.inputMint, input.outputMint);
       return {
         demo: false,
@@ -200,17 +250,19 @@ export async function buildOrder(input: {
         outAmount: order.outAmount ?? null,
         router: order.router ?? null,
         feeBps: typeof order.feeBps === "number" ? order.feeBps : null,
-        slippageBps: bps,
+        slippageBps,
+        slippageMode: mode,
         inputPriceUsd: prices.inputPriceUsd,
         outputPriceUsd: prices.outputPriceUsd,
         error: null,
       };
     } catch {
       last = "Jupiter unreachable";
-      tiers.push({ bps, status: "rejected", note: last });
+      tiers.push({ bps: attempt === "rtse" ? 0 : attempt, status: "rejected", note: last });
+      if (explicit) break;
     }
   }
-  return { ...emptyPlan(input.pad, last, false, tiers) };
+  return { ...emptyPlan(input.pad, last, false, tiers), slippageMode: null };
 }
 
 export async function executeSigned(input: {

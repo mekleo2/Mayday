@@ -98,12 +98,12 @@ export const mcpHandler = createMcpHandler(
       "prepare_single_exit",
       {
         title: "Prepare single exit",
-        description: "Quote a live Jupiter exit and create a 15-minute link. The user signs. Mayday does not.",
+        description: "Quote a live Jupiter exit and create a 15-minute link. Omit slippageBps to use Jupiter RTSE. The user signs. Mayday does not.",
         inputSchema: z.object({
           wallet: addressSchema,
           mint: addressSchema,
           destination: destinationSchema.default("USDC"),
-          slippageBps: z.number().int().min(50).max(1500).default(300),
+          slippageBps: z.number().int().min(50).max(1500).optional(),
           includeUnsignedTx: z.boolean().default(false),
         }),
       },

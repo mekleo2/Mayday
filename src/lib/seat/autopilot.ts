@@ -601,7 +601,7 @@ async function fetchBuild(input: {
   taker: string;
   destinationTokenAccount: string;
   apiKey: string;
-  slippageBps: number;
+  slippageBps: number | "rtse";
 }) {
   const url = new URL(BUILD_URL);
   url.searchParams.set("inputMint", input.inputMint);
@@ -623,7 +623,7 @@ async function fetchBuild(input: {
   return body;
 }
 
-async function broadcastDelegatedSwap(row: GuardRow, slippageBps: number) {
+async function broadcastDelegatedSwap(row: GuardRow, slippageBps: number | "rtse") {
   const loaded = loadExecutor();
   const apiKey = process.env.JUPITER_API_KEY?.trim();
   if (!loaded || !apiKey) throw new Error("Executor or Jupiter is not configured.");
@@ -829,7 +829,7 @@ function mergeHolding(row: GuardRow, pool: { address: string; reserveUsd: number
 async function landRescue(row: GuardRow, reason: TapeReason) {
   const wounded = reason === "FAST_DUMP" || reason === "LIQUIDITY_CLIFF";
   try {
-    return await broadcastDelegatedSwap(row, 300);
+    return await broadcastDelegatedSwap(row, "rtse");
   } catch (err) {
     const message = err instanceof Error ? err.message : "";
     if (wounded || /slippage|0x1771|6001|custom program error/i.test(message)) {
