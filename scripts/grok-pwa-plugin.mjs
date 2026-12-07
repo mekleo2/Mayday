@@ -10,7 +10,6 @@ import { fileURLToPath } from "node:url";
 import {
   acceptsHtml,
   createHeadInjector,
-  injectGrokPwaHead,
   isDocumentPath,
   isInstallQuery,
   renderInstallPageHtml,
@@ -166,10 +165,9 @@ export function grokPwaPlugin() {
       return `export const grokOgIdentity = ${JSON.stringify(snapshotOgIdentity(root))};`;
     },
     transformIndexHtml(html) {
-      return injectGrokPwaHead(html, {
-        host: process.env.VITE_PUBLIC_HOSTNAME ?? "",
-        cwd: root,
-      });
+      // Production documents keep the app head. Rewriting here strips og:image
+      // on Vercel hosts and inserts the sandbox manifest and extensions.js.
+      return html;
     },
     configureServer(server) {
       // Registered directly (not in a returned post-hook) so both run BEFORE
