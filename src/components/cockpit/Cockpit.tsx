@@ -555,6 +555,7 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
             ready={guardMeta.ready}
             tokenCount={holdings.length}
             threshold={flight.threshold}
+            pad={suggested}
             onToggle={() => setOpenCite((v) => !v)}
             onGround={ground}
           />

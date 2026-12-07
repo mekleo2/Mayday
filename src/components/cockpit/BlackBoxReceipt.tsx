@@ -1,7 +1,9 @@
-import { Copy, Download, RefreshCw } from "lucide-react";
+import { useState } from "react";
+import { Download, RefreshCw } from "lucide-react";
 import { Link } from "@tanstack/react-router";
 import { Bezel } from "@/components/cockpit/Bezel";
 import { money } from "@/components/cockpit/format";
+import { dialBlinkUrl, rescueActionUrl } from "@/lib/seat/blink";
 import type { Receipt } from "@/lib/seat/types";
 
 export function BlackBoxReceipt({
@@ -22,44 +24,74 @@ export function BlackBoxReceipt({
   const saved = receipt.liveSavedUsd ?? receipt.savedUsd;
   const held = receipt.liveHeldUsd ?? receipt.heldCounterfactualUsd;
   const auto = receipt.note.startsWith("AUTO-PILOT RESCUE");
+  const [blinkCopied, setBlinkCopied] = useState(false);
+  const dial = dialBlinkUrl(
+    rescueActionUrl({
+      mint: receipt.mint,
+      token: receipt.symbol,
+      pad: receipt.pad,
+      score: receipt.score,
+      saved: receipt.savedUsd,
+      id: receipt.id,
+    }),
+  );
+  const shareText = `Mayday rescued $${receipt.symbol} into ${receipt.pad}. ${dial}`;
   return (
-    <Bezel className="p-4">
-      <p className="text-sm font-medium text-emerald">Rescue receipt</p>
+    <Bezel className="border-emerald/40 bg-emerald/10 p-4">
+      <p className="text-sm font-medium text-emerald">Rescue complete</p>
       <h3 className="mt-1 text-lg font-semibold">
-        {auto ? `Auto-Protect sold $${receipt.symbol}` : `You exited $${receipt.symbol}`}
+        {auto ? `Auto-Protect sold ${receipt.symbol}` : `You exited ${receipt.symbol}`}
       </h3>
+      <p className="mt-1 text-sm text-slate">Landed in {receipt.pad}</p>
       <p className="mt-2 font-mono text-2xl tabular-nums text-emerald">
         Saved {money(saved)} ({saved >= 0 ? "+" : ""}
         {receipt.savedPct}% vs holding)
       </p>
       <p className="mt-1 text-sm leading-relaxed text-slate">
-        Landed in {receipt.pad}. Holding would be {money(held)}.
+        Holding would be {money(held)}.
         {receipt.liveLandedUsd != null ? ` That asset is now ${money(receipt.liveLandedUsd)}.` : ""}
       </p>
+      {receipt.solscan && (
+        <a href={receipt.solscan} target="_blank" rel="noopener noreferrer" className="mt-2 inline-flex text-sm text-emerald">
+          View transaction on Solscan
+        </a>
+      )}
       <p className="mt-2 font-mono text-xs leading-relaxed text-slate">
         {receipt.at}
         <br />
         {receipt.note}
       </p>
       {deltaNote && <p className="mt-2 text-sm text-amber">{deltaNote}</p>}
-      <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+      <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
         <button
           type="button"
-          onClick={onCopy}
-          className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl border border-white/10 text-sm"
+          onClick={() => {
+            void navigator.clipboard.writeText(dial).then(() => {
+              setBlinkCopied(true);
+              window.setTimeout(() => setBlinkCopied(false), 1600);
+            });
+          }}
+          className="inline-flex min-h-11 items-center justify-center rounded-xl border border-white/10 text-sm"
         >
-          <Copy className="size-3" aria-hidden />
-          {copied ? "Copied" : "Copy share link"}
+          {blinkCopied || copied ? "Copied Blink link" : "Copy Rescue Blink"}
         </button>
-        <button
-          type="button"
-          onClick={() => downloadCard(receipt)}
-          className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl border border-white/10 text-sm"
+        <a
+          href={`https://twitter.com/intent/tweet?text=${encodeURIComponent(shareText)}`}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex min-h-11 items-center justify-center rounded-xl border border-white/10 text-sm"
         >
-          <Download className="size-3" aria-hidden />
-          Save image
-        </button>
+          Share on X
+        </a>
       </div>
+      <button
+        type="button"
+        onClick={() => downloadCard(receipt)}
+        className="mt-2 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-white/10 text-sm"
+      >
+        <Download className="size-3" aria-hidden />
+        Save image
+      </button>
       {!receipt.demo && (
         <button
           type="button"
@@ -70,16 +102,6 @@ export function BlackBoxReceipt({
           <RefreshCw className="size-3" aria-hidden />
           {busy ? "Refreshing" : "Refresh saved amount"}
         </button>
-      )}
-      {receipt.solscan && (
-        <a
-          href={receipt.solscan}
-          target="_blank"
-          rel="noreferrer"
-          className="mt-2 inline-flex min-h-11 w-full items-center justify-center rounded-xl border border-white/10 text-sm"
-        >
-          View on Solscan
-        </a>
       )}
       <Link
         to="/eject/$id"

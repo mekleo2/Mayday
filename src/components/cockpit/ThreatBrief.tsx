@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { WEIGHTS } from "@/lib/seat/constants";
+import { WEIGHTS, type Pad } from "@/lib/seat/constants";
+import { dialBlinkUrl, rescueActionUrl } from "@/lib/seat/blink";
 import { compactMoney, shortMint } from "@/components/cockpit/format";
 import type { ScoredHolding, TriageResult } from "@/lib/seat/types";
 
@@ -48,6 +49,7 @@ export function ThreatBrief({
   ready,
   tokenCount,
   threshold,
+  pad,
   onToggle,
   onGround,
 }: {
@@ -59,6 +61,7 @@ export function ThreatBrief({
   ready: boolean;
   tokenCount: number;
   threshold: number;
+  pad: Pad;
   onToggle: () => void;
   onGround: () => void;
 }) {
@@ -101,6 +104,7 @@ export function ThreatBrief({
           </p>
         </div>
       )}
+      <BlinkShare mint={holding.mint} token={holding.symbol} pad={pad} score={holding.score} />
       <button
         type="button"
         onClick={onToggle}
@@ -128,6 +132,38 @@ export function ThreatBrief({
           <p className="text-sm leading-relaxed text-slate">Data source: CoinGecko On-Chain · {tokenCount} tokens scanned</p>
         </div>
       )}
+    </div>
+  );
+}
+
+function BlinkShare({ mint, token, pad, score }: { mint: string; token: string; pad: Pad; score: number }) {
+  const [copied, setCopied] = useState(false);
+  const dial = dialBlinkUrl(rescueActionUrl({ mint, token, pad, score }));
+  return (
+    <div className="mt-4">
+      <p className="text-sm font-medium">Share Rescue Blink</p>
+      <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+        <button
+          type="button"
+          className="min-h-11 rounded-xl border border-white/10 bg-[#191C22] text-sm"
+          onClick={() => {
+            void navigator.clipboard.writeText(dial).then(() => {
+              setCopied(true);
+              window.setTimeout(() => setCopied(false), 1600);
+            });
+          }}
+        >
+          {copied ? "Copied Blink link" : "Copy Blink Link"}
+        </button>
+        <a
+          href={dial}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex min-h-11 items-center justify-center rounded-xl border border-white/10 text-sm"
+        >
+          Preview on dial.to
+        </a>
+      </div>
     </div>
   );
 }

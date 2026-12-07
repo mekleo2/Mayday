@@ -58,6 +58,34 @@ export function blinkPayload(origin: string, q: BlinkQuery) {
   };
 }
 
+export function appOrigin() {
+  const fromEnv = String(import.meta.env.VITE_APP_URL || "https://mayday-one-iota.vercel.app").replace(/\/+$/, "");
+  return fromEnv || "https://mayday-one-iota.vercel.app";
+}
+
+export function rescueActionUrl(q: {
+  mint: string;
+  token: string;
+  pad: Pad;
+  score: number;
+  saved?: number;
+  id?: string;
+}) {
+  const params = new URLSearchParams({
+    mint: q.mint,
+    token: q.token,
+    pad: q.pad,
+    score: String(Math.round(q.score)),
+  });
+  if (q.saved != null) params.set("saved", String(q.saved));
+  if (q.id) params.set("id", q.id);
+  return `${appOrigin()}/api/actions/eject?${params.toString()}`;
+}
+
+export function dialBlinkUrl(action: string) {
+  return `https://dial.to/?action=${encodeURIComponent(`solana-action:${action}`)}`;
+}
+
 export function completedPayload(origin: string, q: BlinkQuery) {
   const pad = LANDING_PADS[q.pad];
   return {
