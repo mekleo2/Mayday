@@ -1,6 +1,6 @@
 import { AlertTriangle } from "lucide-react";
 import { Bezel } from "@/components/cockpit/Bezel";
-import { LANDING_PADS, PADS, type Pad } from "@/lib/seat/constants";
+import { LANDING_PADS, type Pad } from "@/lib/seat/constants";
 import type { RwaChanges } from "@/lib/seat/parachute";
 
 type Phase = "idle" | "arming" | "slip1" | "slip3" | "slip5" | "signing" | "done";
@@ -58,7 +58,7 @@ export function EjectorSwitch({
         })}
       </div>
       <div className="grid grid-cols-2 gap-2">
-        {PADS.map((item) => {
+        {(["USDC", "GLDx", "SPYx", "NVDAx"] as Pad[]).map((item) => {
           const active = suggested === item;
           return (
             <button

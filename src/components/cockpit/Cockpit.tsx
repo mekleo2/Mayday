@@ -12,7 +12,7 @@ import { LANDING_PADS, type Pad } from "@/lib/seat/constants";
 import { refreshLiveDelta } from "@/lib/seat/delta.functions";
 import { baseHoldings, overlayRug, replayHoldings } from "@/lib/seat/holdings";
 import { executeEject, planEject } from "@/lib/seat/jupiter.functions";
-import { archivedRwa, suggestPad, type RwaChanges } from "@/lib/seat/parachute";
+import { archivedRwa, type RwaChanges } from "@/lib/seat/parachute";
 import { previewFlightRecord, scoreHolding } from "@/lib/seat/risk-engine";
 import { readSquadron, recordEject } from "@/lib/seat/squadron";
 import { recordSquadron, reviseSquadronSaved, squadronTotals } from "@/lib/seat/squadron.functions";
@@ -128,9 +128,7 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
   );
 
   const selected = holdings.find((h) => h.id === selectedId) ?? holdings[0];
-  const suggested = usdcSafe
-    ? "USDC"
-    : (padOverride ?? suggestPad(selected.narrative, selected.priceChange5m, rwaLive ? rwa : undefined));
+  const suggested = usdcSafe ? "USDC" : (padOverride ?? "USDC");
   const realWallet = Boolean(seat.publicKey && !seat.demo);
   const overrideArmed = realWallet && coverOpen && selected.verdict !== "EJECT_NOW";
 
@@ -160,7 +158,6 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
         data: { ...toRequest(selected, flight.threshold), wallet: seat.publicKey ?? "", usdcSafe },
       });
       setTriage(result);
-      if (!usdcSafe) setPadOverride(result.landingPad);
     } catch {
       setTriage(deterministicTriage(toRequest(selected, flight.threshold)));
     } finally {

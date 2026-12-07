@@ -5,7 +5,6 @@ import { armAutoPilot, armAutoPilotBatch, disarmAutoPilot, readAutoPilot, trigge
 import type { AutoPilotStatus, AutoPilotView } from "@/lib/seat/autopilot.types";
 import { TOKEN_PROGRAM_ID_STR, delegationBlockReason } from "@/lib/seat/delegate-policy";
 import type { RwaChanges } from "@/lib/seat/parachute";
-import { suggestPad } from "@/lib/seat/parachute";
 import type { Holding, Receipt } from "@/lib/seat/types";
 
 type Busy = "arm" | "arm-all" | "disarm" | "drill" | null;
@@ -116,9 +115,8 @@ export function AutoPilotCard({
   }, [wallet, holding.mint, mintKey]);
 
   function padFor(row: Holding): Pad {
-    if (usdcSafe) return "USDC";
-    if (row.mint === holding.mint) return pad;
-    return suggestPad(row.narrative, row.priceChange5m, rwaLive ? rwa : undefined);
+    if (usdcSafe || row.mint !== holding.mint) return "USDC";
+    return pad;
   }
 
   async function arm() {
