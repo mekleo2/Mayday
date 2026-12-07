@@ -2,8 +2,11 @@ import { LANDING_PADS, type Pad } from "@/lib/seat/constants";
 import { delegationBlockReason } from "@/lib/seat/delegate-policy";
 import { poolRiskLabel, scoreHolding } from "@/lib/seat/risk-engine";
 import { drawdownBandPct } from "@/lib/seat/tape";
+import { finalizedBalances } from "@/lib/seat/token-balance";
 import { scanWallet } from "@/lib/seat/wallet.functions";
 import { listWalletGuards, type GuardRecord } from "@/lib/mcp/guards";
+
+const NATIVE_SOL = "So11111111111111111111111111111111111111112";
 
 export type OverviewToken = {
   mint: string;
@@ -26,34 +29,62 @@ export type OverviewToken = {
   } | null;
 };
 
-function uiAmount(raw: string | undefined, price: number | undefined, usd: number) {
-  if (price && price > 0 && usd > 0) return usd / price;
-  return usd;
+export function usd2(value: number) {
+  if (!Number.isFinite(value)) return 0;
+  return Math.round(value * 100) / 100;
+}
+
+function uiFromRaw(raw: string, decimals: number) {
+  if (!/^\d+$/.test(raw)) return 0;
+  const places = Number.isFinite(decimals) ? Math.max(0, Math.min(18, Math.trunc(decimals))) : 0;
+  return Number(raw) / 10 ** places;
 }
 
 export async function walletOverview(wallet: string) {
-  const [scan, guards] = await Promise.all([
+  const [scan, guards, chain] = await Promise.all([
     scanWallet({ data: { address: wallet, fresh: true, part: "full" } }),
     listWalletGuards(wallet),
+    finalizedBalances(wallet),
   ]);
   const guardByMint = new Map(guards.map((guard) => [guard.mint, guard]));
+  const chainByMint = new Map((chain?.tokens ?? []).map((token) => [token.mint, token]));
   const threshold = scan.flight?.threshold ?? 55;
   const tokens: OverviewToken[] = (scan.holdings ?? []).map((holding) => {
     const scored = scoreHolding(holding, threshold);
     const guard = guardByMint.get(holding.mint) ?? null;
     const blocked = delegationBlockReason(holding.mint);
-    const raw = holding.rawAmount && holding.rawAmount !== "0" ? holding.rawAmount : "0";
+    const onChain = chainByMint.get(holding.mint);
+    const solRaw = holding.mint === NATIVE_SOL ? chain?.solLamports : null;
+    let raw = "0";
+    let uiAmount = 0;
+    if (solRaw && /^\d+$/.test(solRaw)) {
+      raw = solRaw;
+      uiAmount = Number(solRaw) / 1e9;
+    } else if (onChain) {
+      raw = onChain.raw;
+      uiAmount = uiFromRaw(onChain.raw, onChain.decimals);
+    } else if (holding.rawAmount && /^\d+$/.test(holding.rawAmount) && holding.rawAmount !== "0") {
+      raw = holding.rawAmount;
+      uiAmount = holding.mint === LANDING_PADS.USDC.mint ? uiFromRaw(raw, 6) : 0;
+    }
+    const price =
+      holding.mint === LANDING_PADS.USDC.mint
+        ? holding.priceUsd && holding.priceUsd > 0
+          ? holding.priceUsd
+          : 1
+        : holding.priceUsd;
+    const valueUsd = price && price > 0 && uiAmount > 0 ? usd2(uiAmount * price) : raw === "0" ? 0 : usd2(holding.usdValue);
     return {
       mint: holding.mint,
       symbol: holding.symbol,
       name: holding.name,
-      uiAmount: uiAmount(raw, holding.priceUsd, holding.usdValue),
+      uiAmount,
       rawAmount: raw,
-      valueUsd: holding.usdValue,
+      valueUsd,
       liquidityUsd: holding.liquidityUsd,
       riskScore: scored.score,
       statusBadge: poolRiskLabel(scored),
-      eligibleForAutoProtect: !blocked && raw !== "0" && holding.liquidityUsd >= 1000,
+      eligibleForAutoProtect: !blocked && uiAmount > 0 && valueUsd >= 0.5 && holding.liquidityUsd >= 1000,
       drawdownBandPct: drawdownBandPct(threshold, holding.liquidityUsd, holding.topHolderPct),
       guard: guard
         ? {
@@ -71,7 +102,7 @@ export async function walletOverview(wallet: string) {
     wallet,
     live: scan.live,
     reason: scan.reason,
-    totalValueUsd: tokens.reduce((sum, token) => sum + token.valueUsd, 0),
+    totalValueUsd: usd2(tokens.reduce((sum, token) => sum + token.valueUsd, 0)),
     riskProfile: {
       threshold,
       defaultDrawdownBandPct: drawdownBandPct(threshold, null, null),
@@ -104,6 +135,7 @@ export function selectArmTargets(
   const pool = mode === "all" ? tokens.filter((token) => token.eligibleForAutoProtect || listed.has(token.mint)) : tokens.filter((token) => listed.has(token.mint));
   const chosen = pool.filter((token) => {
     if (listed.has(token.mint)) return true;
+    if (token.uiAmount <= 0 || token.valueUsd < 0.5) return false;
     if (token.liquidityUsd < 1000) return false;
     const guard = guards.find((row) => row.mint === token.mint);
     if (guard?.status === "ARMED" && guard.destination === destination) return false;

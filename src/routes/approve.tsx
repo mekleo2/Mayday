@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
-import { shortMint, b64ToBytes, bytesToB64, compactMoney } from "@/components/cockpit/format";
+import { shortMint, b64ToBytes, bytesToB64 } from "@/components/cockpit/format";
 import { SeatWalletRoot, type SeatWallet } from "@/components/wallet/seat-wallet";
 import { submitSignedTransaction } from "@/lib/seat/delegate";
 import { buildApproval, finishApproval, previewIntent, verifyIntent } from "@/lib/mcp/intent.functions";
@@ -36,6 +36,10 @@ function formatAmount(n: number) {
   return n.toLocaleString(undefined, { maximumFractionDigits: 6 });
 }
 
+function formatUsd(n: number) {
+  return n.toLocaleString(undefined, { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
 function ApproveCard({ seat }: { seat: SeatWallet }) {
   const { intent: token } = Route.useSearch();
   const [intent, setIntent] = useState<IntentPayload | null>(null);
@@ -44,6 +48,8 @@ function ApproveCard({ seat }: { seat: SeatWallet }) {
   const [busy, setBusy] = useState(false);
   const [solscan, setSolscan] = useState<string | null>(null);
   const [mobile, setMobile] = useState(false);
+  const [ios, setIos] = useState(false);
+  const [probed, setProbed] = useState(false);
   const [injected, setInjected] = useState(true);
   const [links, setLinks] = useState<{ phantom: string; backpack: string; solflare: string; page: string } | null>(null);
 
@@ -52,15 +58,20 @@ function ApproveCard({ seat }: { seat: SeatWallet }) {
     const origin = window.location.origin;
     const enc = encodeURIComponent(page);
     const ref = encodeURIComponent(origin);
+    const ua = navigator.userAgent;
+    const iPadOs = navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1;
+    const apple = /iPhone|iPad|iPod/i.test(ua) || iPadOs;
     setLinks({
       page,
       phantom: `https://phantom.com/ul/browse/${enc}?ref=${ref}`,
       backpack: `https://backpack.app/ul/v1/browse/${enc}?ref=${ref}`,
       solflare: `https://solflare.com/ul/v1/browse/${enc}?ref=${ref}`,
     });
-    setMobile(/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent));
+    setIos(apple);
+    setMobile(/Android|iPhone|iPad|iPod|Mobile/i.test(ua) || iPadOs);
     const browser = window as Window & { solana?: unknown; phantom?: { solana?: unknown } };
     setInjected(Boolean(browser.solana || browser.phantom?.solana));
+    setProbed(true);
   }, []);
 
   useEffect(() => {
@@ -98,7 +109,8 @@ function ApproveCard({ seat }: { seat: SeatWallet }) {
   }, [token, intent]);
 
   const mismatch = Boolean(seat.publicKey && intent && !seat.demo && seat.publicKey !== intent.wallet);
-  const showWalletLinks = mobile && !injected && links;
+  const showWalletLinks = probed && (mobile || ios) && !injected && links;
+  const hideConnect = !probed || (ios && !injected);
 
   async function approve() {
     if (!intent || !seat.publicKey || mismatch) return;
@@ -173,10 +185,10 @@ function ApproveCard({ seat }: { seat: SeatWallet }) {
                   {line ? (
                     <p className="mt-2 text-slate">
                       {line.uiAmount != null ? `${formatAmount(line.uiAmount)} · ` : ""}
-                      {line.valueUsd != null ? compactMoney(line.valueUsd) : "Balance updating"}
+                      {line.valueUsd != null ? formatUsd(line.valueUsd) : "Balance updating"}
                       {intent.action === "exit"
                         ? line.estimatedOutputUsd != null
-                          ? ` · live exit about ${compactMoney(line.estimatedOutputUsd)}`
+                          ? ` · live exit about ${formatUsd(line.estimatedOutputUsd)}`
                           : " · no Jupiter route"
                         : line.drawdownBandPct != null
                           ? ` · trailing stop ${line.drawdownBandPct}%`
@@ -197,9 +209,11 @@ function ApproveCard({ seat }: { seat: SeatWallet }) {
       {intent && !solscan && (
         <div className="mt-4">
           {!seat.publicKey || seat.demo ? (
-            <button type="button" onClick={seat.openWallet} className="min-h-12 w-full rounded-xl bg-white text-sm font-semibold text-[#090A0C]">
-              Connect wallet
-            </button>
+            hideConnect ? null : (
+              <button type="button" onClick={seat.openWallet} className="min-h-12 w-full rounded-xl bg-white text-sm font-semibold text-[#090A0C]">
+                Connect wallet
+              </button>
+            )
           ) : mismatch ? (
             <div className="rounded-2xl bg-amber/15 px-4 py-3 text-sm text-amber">
               This link is for {shortMint(intent.wallet)}. Switch wallet to approve.

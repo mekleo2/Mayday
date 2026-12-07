@@ -6,7 +6,7 @@ import { drawdownBandPct } from "@/lib/seat/tape";
 import { finalizedBalances, rawSplBalance, rpcUrl } from "@/lib/seat/token-balance";
 import { listWalletGuards } from "@/lib/mcp/guards";
 import { signIntent, type Destination, type IntentMode } from "@/lib/mcp/intents";
-import { publicExecutor, selectArmTargets, walletOverview } from "@/lib/mcp/overview";
+import { publicExecutor, selectArmTargets, usd2, walletOverview } from "@/lib/mcp/overview";
 
 function b64(bytes: Uint8Array) {
   return Buffer.from(bytes).toString("base64");
@@ -68,7 +68,7 @@ export async function prepareArm(input: {
       mint: token.mint,
       symbol: token.symbol,
       uiAmount: token.uiAmount,
-      estimatedExitUsd: token.valueUsd,
+      estimatedExitUsd: usd2(token.valueUsd),
       drawdownBandPct: token.drawdownBandPct,
     })),
     instructions:
@@ -180,6 +180,8 @@ export async function prepareExit(input: {
   });
   if (!signed.ok) return { error: signed.error };
   const symbol = input.symbol || known?.symbol || "TOKEN";
+  const uiAmount = row ? Number(raw) / 10 ** (Number.isFinite(row.decimals) ? row.decimals : 0) : (known?.uiAmount ?? 0);
+  const exitUsd = usd2(quote.exitUsd);
   let unsignedTransactionBase64: string | undefined;
   let requestId: string | undefined;
   if (input.includeUnsignedTx) {
@@ -200,16 +202,16 @@ export async function prepareExit(input: {
     mode: "handoff_and_inchat" as const,
     intentId: signed.token,
     approveUrl: approvalUrl(signed.token, origin),
-    blinkUrl: blinkPageUrl({ mint: input.mint, token: symbol, pad: input.destination as Pad, score: 0 }),
+    blinkUrl: blinkPageUrl({ mint: input.mint, token: symbol, pad: input.destination as Pad, score: known?.riskScore ?? 0 }),
     wallet: input.wallet,
     quote: {
       inputMint: input.mint,
       symbol,
-      uiAmount: known?.uiAmount ?? row?.ui ?? 0,
+      uiAmount,
       destination: input.destination,
-      estimatedOutputUsd: quote.exitUsd,
+      estimatedOutputUsd: exitUsd,
       slippageBps: input.slippageBps,
-      executableExitUsd: quote.exitUsd,
+      executableExitUsd: exitUsd,
       exitable: true,
     },
     drawdownBandPct: drawdownBandPct(55, null, null),
@@ -295,7 +297,7 @@ export async function intentPreview(token: string): Promise<{ error: string } | 
           uiAmount: known?.uiAmount ?? null,
           valueUsd: known?.valueUsd ?? null,
           drawdownBandPct: known?.drawdownBandPct ?? null,
-          estimatedOutputUsd: quote.status === "ok" ? quote.exitUsd : null,
+          estimatedOutputUsd: quote.status === "ok" ? usd2(quote.exitUsd) : null,
           statusBadge: known?.statusBadge ?? (quote.status === "no_route" ? "Thin pool" : null),
         },
       ],
