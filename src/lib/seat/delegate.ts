@@ -252,13 +252,20 @@ export async function createDelegatedRevokeTransaction(input: {
 export async function submitSignedTransaction(bytes: Uint8Array, rpcUrl?: string) {
   const { web3 } = await solana();
   const connection = new web3.Connection(rpcUrl || browserRpc(), "confirmed");
-  const signature = await connection.sendRawTransaction(bytes, { maxRetries: 3, skipPreflight: false });
-  const latest = await connection.getLatestBlockhash("confirmed");
-  await connection.confirmTransaction(
-    { signature, blockhash: latest.blockhash, lastValidBlockHeight: latest.lastValidBlockHeight },
-    "confirmed",
-  );
-  const status = await connection.getSignatureStatuses([signature]);
-  if (status.value[0]?.err) throw new Error("The wallet transaction failed on-chain.");
-  return signature;
+  const signature = await connection.sendRawTransaction(bytes, {
+    maxRetries: 5,
+    skipPreflight: false,
+    preflightCommitment: "confirmed",
+  });
+  // The browser proxy is HTTP only. web3's confirmTransaction waits on a
+  // websocket that never opens, then reports a false blockhash expiry.
+  const deadline = Date.now() + 60_000;
+  while (Date.now() < deadline) {
+    const status = await connection.getSignatureStatuses([signature]);
+    const row = status.value[0];
+    if (row?.err) throw new Error("The wallet transaction failed on-chain.");
+    if (row?.confirmationStatus === "confirmed" || row?.confirmationStatus === "finalized") return signature;
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+  }
+  throw new Error(`Sent ${signature}, but it was not confirmed yet. Check Solscan before signing again.`);
 }
