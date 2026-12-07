@@ -16,15 +16,6 @@ import type { Holding, Narrative } from "@/lib/seat/types";
 import { archivedRwa, type RwaChanges } from "@/lib/seat/parachute";
 import { flightFromActivity, previewFlightRecord } from "@/lib/seat/risk-engine";
 
-const WSOL = "So11111111111111111111111111111111111111112";
-const PAD_MINTS = new Set<string>([
-  LANDING_PADS.USDC.mint,
-  LANDING_PADS.GLDx.mint,
-  LANDING_PADS.SPYx.mint,
-  LANDING_PADS.NVDAx.mint,
-  WSOL,
-]);
-
 const RWA_MINTS: Record<Exclude<Pad, never>, string> = {
   GLDx: LANDING_PADS.GLDx.mint,
   SPYx: LANDING_PADS.SPYx.mint,
@@ -67,32 +58,33 @@ function sparkFrom(closes: number[], fallback: number) {
   return Array.from({ length: 6 }, (_, i) => source[Math.round(i * step)] ?? source[source.length - 1]);
 }
 
-async function enrich(balance: CgBalance, market: CgMarket | undefined, citedAt: string): Promise<Holding | null> {
+async function enrich(balance: CgBalance, market: CgMarket | undefined, citedAt: string): Promise<Holding> {
   const pools = await fetchPools(balance.address).catch(() => []);
   const pool = pools[0];
-  if (!pool) return null;
-  const [closes, info] = await Promise.all([
-    fetchOhlcvCloses(pool.address).catch(() => [] as number[]),
-    fetchTokenInfo(balance.address).catch(() => ({ gtScore: null, top10Pct: null })),
-  ]);
-  const liquidity = pool.reserveUsd || balance.reserveUsd;
+  const [closes, info] = pool
+    ? await Promise.all([
+        fetchOhlcvCloses(pool.address).catch(() => [] as number[]),
+        fetchTokenInfo(balance.address).catch(() => ({ gtScore: null, top10Pct: null })),
+      ])
+    : [[] as number[], { gtScore: null, top10Pct: null }];
+  const liquidity = pool?.reserveUsd || balance.reserveUsd || balance.valueUsd;
   return {
     id: balance.address,
     symbol: balance.symbol.replace(/^\$/, ""),
     name: balance.name,
     mint: balance.address,
-    pool: pool.address,
+    pool: pool?.address ?? "",
     narrative: narrativeOf(balance.symbol, balance.name),
     usdValue: Math.round(balance.valueUsd),
     liquidityUsd: Math.round(liquidity),
     liquidity5mAgo: Math.round(liquidity),
     liquidity15mAgo: Math.round(liquidity),
-    buys5m: pool.buys5m,
-    sells5m: pool.sells5m,
-    buys1h: pool.buys1h,
-    sells1h: pool.sells1h,
-    priceChange5m: pool.priceChangeM5,
-    volume5m: Math.round(pool.volumeM5),
+    buys5m: pool?.buys5m ?? 0,
+    sells5m: pool?.sells5m ?? 0,
+    buys1h: pool?.buys1h ?? 0,
+    sells1h: pool?.sells1h ?? 0,
+    priceChange5m: pool?.priceChangeM5 ?? 0,
+    volume5m: Math.round(pool?.volumeM5 ?? 0),
     fdv: Math.round(market?.fdvUsd ?? 0),
     gtScore: info.gtScore ?? 70,
     topHolderPct: info.top10Pct ?? 0,
@@ -158,12 +150,9 @@ export const scanWallet = createServerFn({ method: "POST" })
       }
 
       const candidates = balances
-        .filter((row) => row.tokenType !== "native")
-        .filter((row) => !PAD_MINTS.has(row.address))
-        .filter((row) => row.symbol.toUpperCase() !== "SOL")
-        .filter((row) => row.valueUsd >= 1)
+        .filter((row) => row.valueUsd >= 0.5 || (row.rawAmount != null && row.rawAmount !== "0"))
         .sort((a, b) => b.valueUsd - a.valueUsd)
-        .slice(0, 5);
+        .slice(0, 8);
 
       if (candidates.length === 0) {
         return {
@@ -172,7 +161,7 @@ export const scanWallet = createServerFn({ method: "POST" })
           flight,
           rwa: rwa.tape,
           rwaLive: rwa.live,
-          reason: "No ejectable SPL tokens after excluding USDC, xStocks, and dust. Archived demo tape.",
+          reason: "CoinGecko returned no token balances for this wallet.",
         };
       }
 
@@ -180,8 +169,7 @@ export const scanWallet = createServerFn({ method: "POST" })
       const byMint = new Map(markets.map((market) => [market.address, market]));
       const holdings: Holding[] = [];
       for (const candidate of candidates) {
-        const holding = await enrich(candidate, byMint.get(candidate.address), citedAt);
-        if (holding) holdings.push(holding);
+        holdings.push(await enrich(candidate, byMint.get(candidate.address), citedAt));
       }
 
       if (holdings.length === 0) {

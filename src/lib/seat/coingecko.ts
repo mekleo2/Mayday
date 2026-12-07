@@ -69,12 +69,12 @@ export type CgPnlToken = {
 };
 
 function rawAmountOf(row: Record<string, unknown>): string | null {
-  for (const key of ["balance", "raw_balance", "amount_raw"]) {
+  for (const key of ["balance_raw", "raw_balance", "amount_raw"]) {
     const value = row[key];
     if (typeof value === "string" && /^\d+$/.test(value) && value !== "0") return value;
   }
   const decimals = num(row.decimals);
-  const ui = row.ui_amount ?? row.amount;
+  const ui = row.balance ?? row.ui_amount ?? row.amount;
   if (typeof ui === "number" && Number.isFinite(ui) && ui > 0 && decimals >= 0 && decimals <= 12) {
     const text = ui.toFixed(decimals);
     return uiToRaw(text, decimals);
@@ -139,7 +139,10 @@ function listOf(body: unknown): unknown[] {
   const data = root?.data;
   if (Array.isArray(data)) return data;
   const nested = asRecord(data);
+  const attributes = asRecord(nested?.attributes);
+  if (Array.isArray(attributes?.balances)) return attributes.balances;
   if (Array.isArray(nested?.balances)) return nested.balances;
+  if (Array.isArray(attributes?.holdings)) return attributes.holdings;
   if (Array.isArray(nested?.token_stats)) return nested.token_stats;
   return [];
 }
