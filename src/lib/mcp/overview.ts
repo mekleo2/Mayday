@@ -7,6 +7,11 @@ import { scanWallet } from "@/lib/seat/wallet.functions";
 import { listWalletGuards, type GuardRecord } from "@/lib/mcp/guards";
 
 const NATIVE_SOL = "So11111111111111111111111111111111111111112";
+const SYSTEM_SOL = "11111111111111111111111111111111";
+
+function isNativeSol(mint: string) {
+  return mint === NATIVE_SOL || mint === SYSTEM_SOL;
+}
 
 export type OverviewToken = {
   mint: string;
@@ -54,12 +59,19 @@ export async function walletOverview(wallet: string) {
     const guard = guardByMint.get(holding.mint) ?? null;
     const blocked = delegationBlockReason(holding.mint);
     const onChain = chainByMint.get(holding.mint);
-    const solRaw = holding.mint === NATIVE_SOL ? chain?.solLamports : null;
     let raw = "0";
     let uiAmount = 0;
-    if (solRaw && /^\d+$/.test(solRaw)) {
-      raw = solRaw;
-      uiAmount = Number(solRaw) / 1e9;
+    if (isNativeSol(holding.mint)) {
+      const lamports =
+        chain?.solLamports && /^\d+$/.test(chain.solLamports)
+          ? chain.solLamports
+          : holding.rawAmount && /^\d+$/.test(holding.rawAmount)
+            ? holding.rawAmount
+            : null;
+      if (lamports) {
+        raw = lamports;
+        uiAmount = Number(lamports) / 1e9;
+      }
     } else if (onChain) {
       raw = onChain.raw;
       uiAmount = uiFromRaw(onChain.raw, onChain.decimals);
