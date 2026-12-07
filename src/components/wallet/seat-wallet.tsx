@@ -1,5 +1,6 @@
 import { useEffect, useState, type ComponentType, type ReactNode } from "react";
 import { DEMO_WALLET } from "@/lib/seat/constants";
+import { readWalletHint } from "@/lib/seat/wallet-session";
 
 export type SignedPayload = { serialize: () => Uint8Array };
 
@@ -8,9 +9,11 @@ export type SeatWallet = {
   demo: boolean;
   publicKey: string | null;
   connecting: boolean;
+  reconnecting: boolean;
   openWallet: () => void;
   useDemo: () => void;
   disconnect: () => Promise<void>;
+  switchWallet: () => void;
   signVersioned: (tx: unknown) => Promise<SignedPayload>;
 };
 
@@ -29,7 +32,12 @@ const idleSign = async (): Promise<SignedPayload> => {
 export function SeatWalletRoot({ children }: { children: (seat: SeatWallet) => ReactNode }) {
   const [demo, setDemo] = useState(false);
   const [pendingOpen, setPendingOpen] = useState(false);
+  const [reconnecting, setReconnecting] = useState(false);
   const [Stack, setStack] = useState<ComponentType<StackProps> | null>(null);
+
+  useEffect(() => {
+    setReconnecting(Boolean(readWalletHint()));
+  }, []);
 
   useEffect(() => {
     let alive = true;
@@ -51,12 +59,14 @@ export function SeatWalletRoot({ children }: { children: (seat: SeatWallet) => R
       demo,
       publicKey: demo ? DEMO_WALLET : null,
       connecting: false,
+      reconnecting: reconnecting && !demo,
       openWallet: () => {
         setDemo(false);
         setPendingOpen(true);
       },
       useDemo: () => setDemo(true),
       disconnect: async () => setDemo(false),
+      switchWallet: () => setPendingOpen(true),
       signVersioned: idleSign,
     };
     return children(seat);

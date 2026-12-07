@@ -1,13 +1,19 @@
 import "@/lib/buffer-polyfill";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { WalletReadyState } from "@solana/wallet-adapter-base";
 import { ConnectionProvider, WalletProvider, useWallet } from "@solana/wallet-adapter-react";
-import { PhantomWalletAdapter, SolflareWalletAdapter } from "@solana/wallet-adapter-wallets";
 import type { VersionedTransaction } from "@solana/web3.js";
 import { DEMO_WALLET } from "@/lib/seat/constants";
+import {
+  LAST_WALLET_KEY,
+  clearWalletMemory,
+  readWalletHint,
+  restoreLastWallet,
+  writeWalletHint,
+} from "@/lib/seat/wallet-session";
 import type { SeatWallet, SignedPayload } from "@/components/wallet/seat-wallet";
 
-const endpoint =
+const ENDPOINT =
   (import.meta.env.VITE_SOLANA_RPC_URL as string | undefined)?.trim() || "https://api.mainnet-beta.solana.com";
 
 type StackProps = {
@@ -19,10 +25,12 @@ type StackProps = {
 };
 
 export function SolanaStack({ demo, setDemo, pendingOpen, clearPending, children }: StackProps) {
-  const wallets = useMemo(() => [new PhantomWalletAdapter(), new SolflareWalletAdapter()], []);
+  restoreLastWallet();
+  const endpoint = useMemo(() => ENDPOINT, []);
+  const wallets = useMemo(() => [], []);
   return (
     <ConnectionProvider endpoint={endpoint}>
-      <WalletProvider wallets={wallets} autoConnect={false}>
+      <WalletProvider wallets={wallets} autoConnect localStorageKey={LAST_WALLET_KEY}>
         <Bridge demo={demo} setDemo={setDemo} pendingOpen={pendingOpen} clearPending={clearPending}>
           {children}
         </Bridge>
@@ -35,6 +43,8 @@ function Bridge({ demo, setDemo, pendingOpen, clearPending, children }: StackPro
   const wallet = useWallet();
   const publicKey = wallet.publicKey?.toBase58() ?? null;
   const [picker, setPicker] = useState(false);
+  const [reconnecting, setReconnecting] = useState(() => Boolean(readWalletHint()));
+  const userDisconnect = useRef(false);
 
   useEffect(() => {
     const flag = globalThis as { __ejectorSeekerRegistered?: boolean };
@@ -61,8 +71,37 @@ function Bridge({ demo, setDemo, pendingOpen, clearPending, children }: StackPro
   }, []);
 
   useEffect(() => {
-    if (publicKey) setDemo(false);
-  }, [publicKey, setDemo]);
+    if (publicKey) {
+      setDemo(false);
+      setPicker(false);
+      setReconnecting(false);
+      const name = wallet.wallet?.adapter.name;
+      if (name) writeWalletHint(name);
+      return;
+    }
+    if (!userDisconnect.current && readWalletHint()) setReconnecting(true);
+  }, [publicKey, setDemo, wallet.wallet]);
+
+  useEffect(() => {
+    if (publicKey || userDisconnect.current) return;
+    const hint = readWalletHint();
+    if (!hint) return;
+    let tries = 0;
+    const id = window.setInterval(() => {
+      tries += 1;
+      const match = wallet.wallets.find((item) => item.adapter.name === hint);
+      const ready =
+        match &&
+        (match.readyState === WalletReadyState.Installed || match.readyState === WalletReadyState.Loadable);
+      if (ready && !match.adapter.connected && !wallet.connecting) {
+        void match.adapter.autoConnect().catch(() => undefined);
+        window.clearInterval(id);
+        return;
+      }
+      if (match?.adapter.connected || tries >= 5) window.clearInterval(id);
+    }, 100);
+    return () => window.clearInterval(id);
+  }, [publicKey, wallet.connecting, wallet.wallets]);
 
   useEffect(() => {
     if (pendingOpen) {
@@ -77,17 +116,42 @@ function Bridge({ demo, setDemo, pendingOpen, clearPending, children }: StackPro
     demo: demo && !publicKey,
     publicKey: demo && !publicKey ? DEMO_WALLET : publicKey,
     connecting: wallet.connecting,
+    reconnecting: reconnecting && !publicKey && !demo,
     openWallet: () => {
       setDemo(false);
       setPicker(true);
     },
     useDemo: () => {
-      void wallet.disconnect().catch(() => undefined);
+      const hint = readWalletHint();
+      void wallet.disconnect().finally(() => {
+        if (hint && !userDisconnect.current) {
+          try {
+            localStorage.setItem(LAST_WALLET_KEY, JSON.stringify(hint));
+          } catch {
+            // Ignore.
+          }
+        }
+      });
       setDemo(true);
+      setReconnecting(false);
     },
     disconnect: async () => {
+      userDisconnect.current = true;
+      setReconnecting(false);
       setDemo(false);
+      setPicker(false);
+      clearWalletMemory();
       await wallet.disconnect();
+    },
+    switchWallet: () => {
+      userDisconnect.current = true;
+      setReconnecting(false);
+      setDemo(false);
+      clearWalletMemory();
+      void wallet.disconnect().finally(() => {
+        userDisconnect.current = false;
+        setPicker(true);
+      });
     },
     signVersioned: async (tx: unknown) => {
       if (!wallet.signTransaction) throw new Error("This wallet cannot sign the eject transaction.");

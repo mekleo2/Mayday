@@ -167,16 +167,18 @@ function overlayChain(balances: CgBalance[], chain: ChainBalances): CgBalance[] 
 
 export const scanWallet = createServerFn({ method: "POST" })
   .validator((input: unknown) => {
-    const raw = (input ?? {}) as { address?: string; fresh?: unknown; signature?: unknown };
+    const raw = (input ?? {}) as { address?: string; fresh?: unknown; signature?: unknown; part?: unknown };
     const address = String(raw.address ?? "").trim();
     if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(address)) {
       throw new Error("Invalid Solana address");
     }
     const signature = String(raw.signature ?? "").trim();
+    const part = raw.part === "profile" || raw.part === "balances" ? raw.part : "full";
     return {
       address,
       fresh: raw.fresh === true,
       signature: /^[1-9A-HJ-NP-Za-km-z]{64,128}$/.test(signature) ? signature : "",
+      part,
     };
   })
   .handler(async ({ data }): Promise<WalletScan> => {
@@ -184,12 +186,25 @@ export const scanWallet = createServerFn({ method: "POST" })
       return archived("CoinGecko key is not configured. Archived demo tape.");
     }
 
+    if (data.part === "profile") {
+      try {
+        const [pnl, trades] = await Promise.all([
+          fetchPnlTokens(data.address).catch(() => []),
+          fetchTrades(data.address).catch(() => []),
+        ]);
+        const flight = pnl.length > 0 || trades.length > 0 ? flightFromActivity(trades, pnl) : previewFlightRecord();
+        return { ...archived(""), flight, reason: "Trading profile updated." };
+      } catch {
+        return archived("Trading profile request failed.");
+      }
+    }
+
     const citedAt = new Date().toISOString();
     try {
       const [balances, pnl, trades, rwa, chain] = await Promise.all([
         fetchBalances(data.address).catch(() => null),
-        fetchPnlTokens(data.address).catch(() => []),
-        fetchTrades(data.address).catch(() => []),
+        data.part === "balances" ? Promise.resolve([]) : fetchPnlTokens(data.address).catch(() => []),
+        data.part === "balances" ? Promise.resolve([]) : fetchTrades(data.address).catch(() => []),
         loadRwa(),
         data.fresh
           ? (async () => {
@@ -232,10 +247,9 @@ export const scanWallet = createServerFn({ method: "POST" })
 
       const markets = await fetchMarkets(candidates.map((row) => row.address)).catch(() => [] as CgMarket[]);
       const byMint = new Map(markets.map((market) => [market.address, market]));
-      const holdings: Holding[] = [];
-      for (const candidate of candidates) {
-        holdings.push(await enrich(candidate, byMint.get(candidate.address), citedAt));
-      }
+      const holdings = (
+        await Promise.all(candidates.map((candidate) => enrich(candidate, byMint.get(candidate.address), citedAt)))
+      ).filter((row): row is Holding => Boolean(row));
 
       if (holdings.length === 0) {
         return {

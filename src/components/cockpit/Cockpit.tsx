@@ -22,8 +22,22 @@ import { deterministicTriage, toRequest } from "@/lib/seat/triage";
 import type { AutoPilotStatus } from "@/lib/seat/autopilot.types";
 import type { EjectPlan, FlightRecord, Holding, Receipt, TriageResult } from "@/lib/seat/types";
 import { scanWallet } from "@/lib/seat/wallet.functions";
+import { readWalletView, writeWalletView } from "@/lib/seat/wallet-session";
 
 type Phase = "idle" | "arming" | "slip1" | "slip3" | "slip5" | "signing" | "done";
+
+const balanceInflight = new Map<string, Promise<void>>();
+
+function rememberView(address: string, patch: { holdings?: Holding[]; flight?: FlightRecord; rwa?: RwaChanges; rwaLive?: boolean }) {
+  const current = readWalletView(address);
+  if (!current && !patch.holdings) return;
+  writeWalletView(address, {
+    holdings: patch.holdings ?? current?.holdings ?? [],
+    flight: patch.flight ?? current?.flight ?? previewFlightRecord(),
+    rwa: patch.rwa ?? current?.rwa ?? archivedRwa(),
+    rwaLive: patch.rwaLive ?? current?.rwaLive ?? false,
+  });
+}
 
 function phaseFor(bps: number): Phase {
   if (bps <= 100) return "slip1";
@@ -78,28 +92,47 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
   const balanceTimer = useRef<number | null>(null);
 
   const pullBalances = useCallback(async (address: string, keepSelection: boolean, fresh = false, signature = "") => {
-    setScanning(true);
-    try {
-      const scan = await scanWallet({ data: { address, fresh, signature } });
-      if (walletRef.current !== address) return;
-      setRwa(scan.rwa);
-      setRwaLive(scan.rwaLive);
-      setFlight(scan.flight);
-      if (scan.live && scan.holdings.length > 0) {
-        setLiveHoldings(scan.holdings);
-        setSelectedId((current) =>
-          keepSelection && scan.holdings.some((row) => row.id === current) ? current : scan.holdings[0].id,
-        );
-      } else if (!keepSelection) {
-        setLiveHoldings(null);
-        setSelectedId("claw");
-      }
-      if (!keepSelection) setWalletNote(scan.reason);
-    } catch {
-      if (!keepSelection && walletRef.current === address) setWalletNote("Wallet scan failed. Archived demo tape stays up.");
-    } finally {
-      if (walletRef.current === address) setScanning(false);
-    }
+    const key = `${address}:${fresh}:${signature}`;
+    const existing = balanceInflight.get(key);
+    if (existing) return existing;
+    const job = (async () => {
+      if (!readWalletView(address)) setScanning(true);
+      const balances = scanWallet({ data: { address, fresh, signature, part: "balances" } })
+        .then((scan) => {
+          if (walletRef.current !== address) return;
+          setRwa(scan.rwa);
+          setRwaLive(scan.rwaLive);
+          if (scan.live && scan.holdings.length > 0) {
+            setLiveHoldings(scan.holdings);
+            setSelectedId((current) =>
+              keepSelection && scan.holdings.some((row) => row.id === current) ? current : scan.holdings[0].id,
+            );
+            rememberView(address, { holdings: scan.holdings, rwa: scan.rwa, rwaLive: scan.rwaLive });
+          } else if (!keepSelection) {
+            setLiveHoldings(null);
+            setSelectedId("claw");
+          }
+          if (!keepSelection && scan.reason) setWalletNote(scan.reason);
+        })
+        .catch(() => {
+          if (!keepSelection && walletRef.current === address) setWalletNote("Wallet scan failed. Archived demo tape stays up.");
+        })
+        .finally(() => {
+          if (walletRef.current === address) setScanning(false);
+        });
+      const profile = scanWallet({ data: { address, part: "profile" } })
+        .then((scan) => {
+          if (walletRef.current !== address) return;
+          setFlight(scan.flight);
+          rememberView(address, { flight: scan.flight });
+        })
+        .catch(() => undefined);
+      await Promise.allSettled([balances, profile]);
+    })().finally(() => {
+      balanceInflight.delete(key);
+    });
+    balanceInflight.set(key, job);
+    return job;
   }, []);
 
   const refreshBalancesSoon = useCallback(
@@ -160,10 +193,22 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
       return;
     }
     if (scanned.current === seat.publicKey) return;
+    const cached = readWalletView(seat.publicKey);
+    if (cached) {
+      setLiveHoldings(cached.holdings);
+      setFlight(cached.flight);
+      setRwa(cached.rwa);
+      setRwaLive(cached.rwaLive);
+      setSelectedId((current) =>
+        cached.holdings.some((row) => row.id === current) ? current : (cached.holdings[0]?.id ?? current),
+      );
+    } else if (scanned.current && scanned.current !== seat.publicKey) {
+      setLiveHoldings(null);
+      setFlight(previewFlightRecord());
+    }
     scanned.current = seat.publicKey;
-    setScanning(true);
-    setWalletNote("Reading CoinGecko balances, PnL, and trades…");
-    void pullBalances(seat.publicKey, false);
+    if (!cached) setWalletNote("Reading balances…");
+    void pullBalances(seat.publicKey, Boolean(cached), true);
   }, [seat.demo, seat.publicKey, pullBalances]);
 
   const tape = useMemo(() => {
@@ -461,9 +506,12 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
             scanning={scanning}
             wallet={seat.publicKey}
             demo={seat.demo}
+            reconnecting={seat.reconnecting}
             onReplay={armReplay}
             onConnect={seat.openWallet}
             onDemo={seat.useDemo}
+            onDisconnect={() => void seat.disconnect()}
+            onSwitch={seat.switchWallet}
           />
         </div>
       </header>
