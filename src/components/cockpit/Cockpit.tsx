@@ -31,6 +31,7 @@ function phaseFor(bps: number): Phase {
 
 export function Cockpit({ seat }: { seat: SeatWallet }) {
   const [replay, setReplay] = useState(false);
+  const [replayId, setReplayId] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState("claw");
   const [padOverride, setPadOverride] = useState<Pad | null>(null);
   const [usdcSafe, setUsdcSafe] = useState(false);
@@ -119,8 +120,8 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
 
   const tape = useMemo(() => {
     const source = liveHoldings ?? baseHoldings();
-    return replay ? overlayRug(source, selectedId) : source;
-  }, [liveHoldings, replay, selectedId]);
+    return replayId ? overlayRug(source, replayId) : source;
+  }, [liveHoldings, replayId]);
 
   const holdings = useMemo(
     () => tape.map((holding) => scoreHolding(holding, flight.threshold)),
@@ -140,7 +141,11 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
   }, [selected.id, replay]);
 
   function armReplay() {
-    setReplay((on) => !on);
+    setReplay((on) => {
+      const next = !on;
+      setReplayId(next ? selectedId : null);
+      return next;
+    });
   }
 
   async function ground() {
