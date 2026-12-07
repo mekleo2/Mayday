@@ -23,7 +23,7 @@ export function CockpitHeader({
   const status = scanning ? "Scanning" : demo || !live ? "Demo" : "Live";
   const dot = demo || !live ? "bg-amber" : "bg-emerald";
   return (
-    <header className="mb-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+    <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
       <div>
         <div className="flex items-center gap-2">
           <h1 className="text-xl font-semibold tracking-tight">Mayday</h1>
@@ -61,6 +61,6 @@ export function CockpitHeader({
           {scanning ? "Scanning…" : wallet && !demo ? shortMint(wallet) : "Connect wallet"}
         </button>
       </div>
-    </header>
+    </div>
   );
 }

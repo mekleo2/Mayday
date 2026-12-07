@@ -397,19 +397,23 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
         : "Healthy liquidity. Turn on Auto-Protect to exit automatically if a rug starts.";
 
   return (
-    <main className="mx-auto min-h-screen max-w-[1120px] px-4 py-6 sm:px-6 sm:py-8">
-      <CockpitHeader
-        clock={clock}
-        replay={replay}
-        live={Boolean(liveHoldings)}
-        scanning={scanning}
-        wallet={seat.publicKey}
-        demo={seat.demo}
-        onReplay={armReplay}
-        onConnect={seat.openWallet}
-        onDemo={seat.useDemo}
-      />
-
+    <div className="min-h-screen">
+      <header className="w-full border-b border-white/10">
+        <div className="mx-auto w-full max-w-[1440px] px-6 py-4 lg:px-10">
+          <CockpitHeader
+            clock={clock}
+            replay={replay}
+            live={Boolean(liveHoldings)}
+            scanning={scanning}
+            wallet={seat.publicKey}
+            demo={seat.demo}
+            onReplay={armReplay}
+            onConnect={seat.openWallet}
+            onDemo={seat.useDemo}
+          />
+        </div>
+      </header>
+      <main className="mx-auto w-full max-w-[1440px] px-6 py-6 lg:px-10">
       {replay && selected.verdict === "EJECT_NOW" && (
         <p className="mb-4 rounded-2xl bg-red/15 px-4 py-3 text-sm text-red">
           Replay is showing a historical rug on ${selected.symbol}. Score {selected.score}. Auto-exit line {flight.threshold}.
@@ -458,7 +462,8 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
 
       {walletNote && !walletNote.includes("/onchain/") && <p className="mb-4 text-sm text-slate">{walletNote}</p>}
 
-      <section className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)]">
+      <section className="grid min-w-0 grid-cols-1 items-start gap-6 lg:grid-cols-2 xl:grid-cols-12">
+        <div className="min-w-0 lg:col-span-1 xl:col-span-4">
         <RiskRadar
           holdings={holdings}
           selectedId={selected.id}
@@ -468,7 +473,8 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
           onSelect={setSelectedId}
           onToggleArm={(mint) => setArmPicks((prev) => ({ ...prev, [mint]: !prev[mint] }))}
         />
-        <div className="card min-w-0 p-4 sm:p-5">
+        </div>
+        <div className="card min-w-0 p-4 sm:p-5 lg:col-span-1 xl:col-span-4">
           <div className="flex items-start justify-between gap-3">
             <div>
               <h2 className="text-xl font-semibold">${selected.symbol}</h2>
@@ -546,19 +552,6 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
             onPull={eject}
             part="manual"
           />
-          <ThreatBrief
-            holding={selected}
-            open={openCite}
-            busy={triageBusy}
-            triage={triage}
-            executor={guardMeta.executor}
-            ready={guardMeta.ready}
-            tokenCount={holdings.length}
-            threshold={flight.threshold}
-            pad={suggested}
-            onToggle={() => setOpenCite((v) => !v)}
-            onGround={ground}
-          />
           {receipt && (
             <div className="mt-5">
               <BlackBoxReceipt
@@ -572,10 +565,26 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
             </div>
           )}
         </div>
+        <div className="card min-w-0 p-4 sm:p-5 lg:col-span-2 xl:col-span-4">
+          <ThreatBrief
+            holding={selected}
+            open={openCite}
+            busy={triageBusy}
+            triage={triage}
+            executor={guardMeta.executor}
+            ready={guardMeta.ready}
+            tokenCount={holdings.length}
+            threshold={flight.threshold}
+            pad={suggested}
+            onToggle={() => setOpenCite((v) => !v)}
+            onGround={ground}
+          />
+        </div>
       </section>
       <p className="mt-8 text-center text-xs text-slate">
         Non-custodial · Tokens stay in your wallet · Powered by Jupiter & Solana · Revoke anytime
       </p>
-    </main>
+      </main>
+    </div>
   );
 }

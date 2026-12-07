@@ -76,7 +76,7 @@ export function ThreatBrief({
   const updated = clock(holding.citedAt);
 
   return (
-    <div className="border-t border-white/10 pt-5">
+    <div>
       <button
         type="button"
         onClick={onGround}
