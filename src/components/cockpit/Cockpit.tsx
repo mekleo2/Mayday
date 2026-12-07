@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BlackBoxReceipt } from "@/components/cockpit/BlackBoxReceipt";
 import { AutoPilotCard } from "@/components/cockpit/AutoPilotCard";
 import { CockpitHeader } from "@/components/cockpit/CockpitHeader";
@@ -18,6 +18,7 @@ import { readSquadron, recordEject } from "@/lib/seat/squadron";
 import { recordSquadron, reviseSquadronSaved, squadronTotals } from "@/lib/seat/squadron.functions";
 import { runTriage } from "@/lib/seat/triage.functions";
 import { deterministicTriage, toRequest } from "@/lib/seat/triage";
+import type { AutoPilotStatus } from "@/lib/seat/autopilot.types";
 import type { EjectPlan, FlightRecord, Holding, Receipt, TriageResult } from "@/lib/seat/types";
 import { scanWallet } from "@/lib/seat/wallet.functions";
 
@@ -38,6 +39,9 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
   const [coverOpen, setCoverOpen] = useState(false);
   const [phase, setPhase] = useState<Phase>("idle");
   const [receipt, setReceipt] = useState<Receipt | null>(null);
+  const [armPicks, setArmPicks] = useState<Record<string, boolean>>({});
+  const [armRoster, setArmRoster] = useState<Record<string, AutoPilotStatus>>({});
+  const onArmRoster = useCallback((next: Record<string, AutoPilotStatus>) => setArmRoster(next), []);
   const [triage, setTriage] = useState<TriageResult | null>(null);
   const [triageBusy, setTriageBusy] = useState(false);
   const [walletNote, setWalletNote] = useState(
@@ -413,7 +417,14 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
       </section>
 
       <section className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)]">
-        <RiskRadar holdings={holdings} selectedId={selected.id} onSelect={setSelectedId} />
+        <RiskRadar
+          holdings={holdings}
+          selectedId={selected.id}
+          picked={armPicks}
+          watched={armRoster}
+          onSelect={setSelectedId}
+          onToggleArm={(mint) => setArmPicks((prev) => ({ ...prev, [mint]: !prev[mint] }))}
+        />
         <div className="flex min-w-0 flex-col gap-4">
           <ThreatBrief
             holding={selected}
@@ -435,6 +446,8 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
             rwaLive={rwaLive}
             disabled={ejecting}
             signVersioned={seat.signVersioned}
+            pickedMints={Object.keys(armPicks).filter((mint) => armPicks[mint])}
+            onRoster={onArmRoster}
             onRescue={(next) => {
               showReceipt(next, next.demo);
               if (!next.demo) squadronTotals().then(setRemote).catch(() => undefined);
