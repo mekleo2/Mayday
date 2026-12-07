@@ -77,10 +77,10 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
   walletRef.current = seat.demo ? null : seat.publicKey;
   const balanceTimer = useRef<number | null>(null);
 
-  const pullBalances = useCallback(async (address: string, keepSelection: boolean) => {
+  const pullBalances = useCallback(async (address: string, keepSelection: boolean, fresh = false, signature = "") => {
     setScanning(true);
     try {
-      const scan = await scanWallet({ data: { address } });
+      const scan = await scanWallet({ data: { address, fresh, signature } });
       if (walletRef.current !== address) return;
       setRwa(scan.rwa);
       setRwaLive(scan.rwaLive);
@@ -103,11 +103,13 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
   }, []);
 
   const refreshBalancesSoon = useCallback(
-    (address: string) => {
-      void pullBalances(address, true);
+    (address: string, signature = "") => {
+      void pullBalances(address, true, true, signature);
       if (balanceTimer.current) window.clearTimeout(balanceTimer.current);
       balanceTimer.current = window.setTimeout(() => {
-        void pullBalances(address, true);
+        balanceTimer.current = null;
+        if (walletRef.current !== address) return;
+        void pullBalances(address, true, true, signature);
       }, 3000);
     },
     [pullBalances],
@@ -133,6 +135,10 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
   useEffect(() => {
     if (seat.demo) {
       scanned.current = null;
+      if (balanceTimer.current) {
+        window.clearTimeout(balanceTimer.current);
+        balanceTimer.current = null;
+      }
       setLiveHoldings(null);
       setFlight(previewFlightRecord());
       setRwa(archivedRwa());
@@ -142,6 +148,10 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
       return;
     }
     if (!seat.publicKey) {
+      if (balanceTimer.current) {
+        window.clearTimeout(balanceTimer.current);
+        balanceTimer.current = null;
+      }
       if (scanned.current) {
         scanned.current = null;
         setLiveHoldings(null);
@@ -325,7 +335,7 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
       setPhase("done");
       setWalletNote(exec.solscan ? `Confirmed. ${exec.solscan}` : "Confirmed on mainnet.");
       if (seat.publicKey) {
-        refreshBalancesSoon(seat.publicKey);
+        refreshBalancesSoon(seat.publicKey, exec.signature);
         setGuardRefreshTick((n) => n + 1);
       }
       const totals = await recordSquadron({
@@ -574,8 +584,8 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
               );
             }}
             onNote={setWalletNote}
-            onWalletRefresh={() => {
-              if (seat.publicKey && !seat.demo) void pullBalances(seat.publicKey, true);
+            onWalletRefresh={(signature) => {
+              if (seat.publicKey && !seat.demo) void pullBalances(seat.publicKey, true, true, signature ?? "");
             }}
             guardRefreshTick={guardRefreshTick}
           />

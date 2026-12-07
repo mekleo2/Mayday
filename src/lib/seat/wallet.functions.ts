@@ -15,6 +15,7 @@ import { LANDING_PADS, type Pad } from "@/lib/seat/constants";
 import type { Holding, Narrative } from "@/lib/seat/types";
 import { archivedRwa, type RwaChanges } from "@/lib/seat/parachute";
 import { flightFromActivity, previewFlightRecord } from "@/lib/seat/risk-engine";
+import { finalizedBalances, signatureContextSlot, type ChainBalances } from "@/lib/seat/token-balance";
 
 const RWA_MINTS: Record<Exclude<Pad, never>, string> = {
   GLDx: LANDING_PADS.GLDx.mint,
@@ -113,13 +114,70 @@ async function loadRwa(): Promise<{ tape: RwaChanges; live: boolean }> {
   }
 }
 
+const NATIVE_SOL = "So11111111111111111111111111111111111111112";
+
+function knownMeta(mint: string): { symbol: string; name: string } | null {
+  if (mint === NATIVE_SOL) return { symbol: "SOL", name: "Solana" };
+  const pad = (Object.keys(LANDING_PADS) as Pad[]).find((key) => LANDING_PADS[key].mint === mint);
+  if (!pad) return null;
+  return { symbol: pad, name: LANDING_PADS[pad].name };
+}
+
+function overlayChain(balances: CgBalance[], chain: ChainBalances): CgBalance[] {
+  const byMint = new Map(chain.tokens.map((token) => [token.mint, token]));
+  const next = balances.map((row) => ({ ...row }));
+  const seen = new Set<string>();
+  for (const row of next) {
+    const native = row.tokenType === "native" || row.address === NATIVE_SOL;
+    if (native && chain.solLamports) {
+      const ui = Number(chain.solLamports) / 1e9;
+      row.rawAmount = chain.solLamports;
+      row.valueUsd = row.priceUsd > 0 ? ui * row.priceUsd : row.valueUsd;
+      seen.add(row.address);
+      continue;
+    }
+    const token = byMint.get(row.address);
+    if (!token) {
+      row.rawAmount = "0";
+      row.valueUsd = 0;
+      continue;
+    }
+    seen.add(row.address);
+    row.rawAmount = token.raw;
+    row.valueUsd = row.priceUsd > 0 ? token.ui * row.priceUsd : token.raw === "0" ? 0 : row.valueUsd;
+  }
+  for (const token of chain.tokens) {
+    if (seen.has(token.mint) || token.raw === "0") continue;
+    const meta = knownMeta(token.mint);
+    if (!meta) continue;
+    const price = token.mint === LANDING_PADS.USDC.mint ? 1 : 0;
+    next.push({
+      address: token.mint,
+      symbol: meta.symbol,
+      name: meta.name,
+      tokenType: "spl",
+      valueUsd: price > 0 ? token.ui * price : 0,
+      priceUsd: price,
+      reserveUsd: 0,
+      rawAmount: token.raw,
+    });
+  }
+  return next;
+}
+
 export const scanWallet = createServerFn({ method: "POST" })
   .validator((input: unknown) => {
-    const address = String((input as { address?: string } | null)?.address ?? "").trim();
+    const raw = (input ?? {}) as { address?: string; fresh?: unknown; signature?: unknown };
+    const address = String(raw.address ?? "").trim();
     if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(address)) {
       throw new Error("Invalid Solana address");
     }
-    return { address };
+    const signature = String(raw.signature ?? "").trim();
+    return {
+      address,
+      fresh: raw.fresh === true,
+      signature: /^[1-9A-HJ-NP-Za-km-z]{64,128}$/.test(signature) ? signature : "",
+    };
   })
   .handler(async ({ data }): Promise<WalletScan> => {
     if (!process.env.COINGECKO_API_KEY?.trim()) {
@@ -128,11 +186,17 @@ export const scanWallet = createServerFn({ method: "POST" })
 
     const citedAt = new Date().toISOString();
     try {
-      const [balances, pnl, trades, rwa] = await Promise.all([
+      const [balances, pnl, trades, rwa, chain] = await Promise.all([
         fetchBalances(data.address).catch(() => null),
         fetchPnlTokens(data.address).catch(() => []),
         fetchTrades(data.address).catch(() => []),
         loadRwa(),
+        data.fresh
+          ? (async () => {
+              const slot = data.signature ? await signatureContextSlot(data.signature) : undefined;
+              return finalizedBalances(data.address, slot);
+            })()
+          : Promise.resolve(null as ChainBalances | null),
       ]);
 
       const flight =
@@ -149,7 +213,8 @@ export const scanWallet = createServerFn({ method: "POST" })
         };
       }
 
-      const candidates = balances
+      const priced = chain ? overlayChain(balances, chain) : balances;
+      const candidates = priced
         .filter((row) => row.valueUsd >= 0.5 || (row.rawAmount != null && row.rawAmount !== "0"))
         .sort((a, b) => b.valueUsd - a.valueUsd)
         .slice(0, 8);

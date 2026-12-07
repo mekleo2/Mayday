@@ -114,6 +114,7 @@ async function cgGet(path: string): Promise<unknown> {
   try {
     res = await fetch(`${BASE}${path}`, {
       headers: { accept: "application/json", "x-cg-pro-api-key": key },
+      cache: "no-store",
       signal: AbortSignal.timeout(8000),
     });
   } catch {

@@ -101,7 +101,7 @@ export function AutoPilotCard({
   onMeta?: (meta: { executor: string | null; ready: boolean; tapeNote: string | null }) => void;
   onRescue: (receipt: Receipt) => void;
   onNote: (note: string) => void;
-  onWalletRefresh?: () => void;
+  onWalletRefresh?: (signature?: string | null) => void;
   guardRefreshTick?: number;
 }) {
   const [guard, setGuard] = useState<AutoPilotView | null>(null);
@@ -181,7 +181,7 @@ export function AutoPilotCard({
         if (board.guard && seenStatus.current[mint] && seenStatus.current[mint] !== "EXECUTED" && status === "EXECUTED") {
           const row = armable.find((item) => item.mint === mint) ?? holding;
           onRescueRef.current(receiptFromGuard(board.guard, row));
-          onWalletRefreshRef.current?.();
+          onWalletRefreshRef.current?.(board.guard.signature);
         }
         if (status) seenStatus.current[mint] = status;
         if (mint === holding.mint) setGuard(board.guard);
