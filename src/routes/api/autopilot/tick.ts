@@ -6,8 +6,8 @@ const headers = {
   "cache-control": "no-store",
 };
 
-const LOOP_ITERS = 5;
-const LOOP_BUDGET_MS = 48_000;
+const LOOP_ITERS = 6;
+const LOOP_BUDGET_MS = 55_000;
 const LOOP_GAP_MS = 10_000;
 const LOOP_MIN_SLEEP_MS = 2_000;
 
@@ -70,7 +70,7 @@ async function watchLoop(mode: "single" | "active-loop") {
     const armedBefore = await countArmedGuards();
     if (mode !== "single" && iter === 1 && armedBefore === 0) {
       const elapsedMs = Date.now() - started;
-      console.log(`[autopilot] iter=1/5 armed=0 executed=0 elapsedMs=${elapsedMs}`);
+      console.log(`[autopilot] iter=1/${LOOP_ITERS} armed=0 executed=0 elapsedMs=${elapsedMs}`);
       return Response.json(
         {
           ok: true,
@@ -95,7 +95,9 @@ async function watchLoop(mode: "single" | "active-loop") {
     passes.push({ iter, at: new Date().toISOString(), armed: armedCount, executed, elapsedMs });
     if (armedCount === 0 || iter === limit) break;
     const sleepFor = Math.max(LOOP_MIN_SLEEP_MS, LOOP_GAP_MS - (Date.now() - passStart));
-    if (elapsedMs + sleepFor >= LOOP_BUDGET_MS) break;
+    // Sleep when the next pass can still start inside the budget. At ~40.5s
+    // this reaches iter 6/6 near t=50s instead of stopping after iter 5/6.
+    if (Date.now() - started + sleepFor >= LOOP_BUDGET_MS) break;
     await sleep(sleepFor);
   }
 
