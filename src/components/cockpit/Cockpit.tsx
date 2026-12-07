@@ -553,7 +553,8 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
             triage={triage}
             executor={guardMeta.executor}
             ready={guardMeta.ready}
-            cite={walletNote.includes("/onchain/") ? walletNote : null}
+            tokenCount={holdings.length}
+            threshold={flight.threshold}
             onToggle={() => setOpenCite((v) => !v)}
             onGround={ground}
           />

@@ -9,9 +9,16 @@ import type { Holding, Receipt } from "@/lib/seat/types";
 type Busy = "arm" | "arm-all" | "arm-selected" | "disarm" | "drill" | null;
 
 function messageOf(err: unknown) {
-  if (err instanceof Error && err.message) return err.message;
-  if (typeof err === "object" && err && "message" in err) return String((err as { message: unknown }).message);
-  return "Auto-Pilot request failed.";
+  const raw =
+    err instanceof Error && err.message
+      ? err.message
+      : typeof err === "object" && err && "message" in err
+        ? String((err as { message: unknown }).message)
+        : "Auto-Pilot request failed.";
+  if (/arm auto-pilot/i.test(raw) && /3am/i.test(raw)) {
+    return "Turn on Auto-Protect first to run a 3AM rescue test.";
+  }
+  return raw;
 }
 
 function nonceKey(id: string) {
@@ -395,7 +402,7 @@ export function AutoPilotCard({
         setRoster((prev) => ({ ...prev, [result.guard!.mint]: result.guard!.status }));
       }
       if (result.receipt) onRescue(result.receipt);
-      if (!result.ok) setError(result.error ?? "The 3am drill did not run.");
+      if (!result.ok) setError(messageOf(new Error(result.error ?? "The 3AM test did not run.")));
       else onNote(result.receipt?.demo ? "3am drill complete. Nothing was broadcast." : "Auto-Pilot rescue submitted.");
     } catch (err) {
       setError(messageOf(err));

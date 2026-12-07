@@ -20,7 +20,7 @@ export function PilotFlightRecord({ flight }: { flight: FlightRecord }) {
         <span className="font-mono tabular-nums">{flight.sensitivity.toFixed(2)}</span>.{" "}
         {flight.live ? "Calculated from this wallet." : "Using the demo history."}
       </p>
-      <p className="overflow-x-auto font-mono text-xs whitespace-nowrap text-slate sm:col-span-3">{flight.source}</p>
+      <p className="text-sm text-slate sm:col-span-3">Based on your Solana trade history · Powered by CoinGecko</p>
     </div>
   );
 }

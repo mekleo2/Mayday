@@ -1,18 +1,42 @@
-import { ENDPOINTS, WEIGHTS } from "@/lib/seat/constants";
-import { shortMint } from "@/components/cockpit/format";
+import { useState } from "react";
+import { WEIGHTS } from "@/lib/seat/constants";
+import { compactMoney, shortMint } from "@/components/cockpit/format";
 import type { ScoredHolding, TriageResult } from "@/lib/seat/types";
 
-const ROWS: { key: keyof typeof WEIGHTS; label: string; endpoint: string }[] = [
-  { key: "liquidityVelocity", label: "Liquidity velocity", endpoint: ENDPOINTS.ohlcv },
-  { key: "buySellCollapse", label: "5m vs 1h buy/sell", endpoint: ENDPOINTS.pools },
-  { key: "volumePrice", label: "Volume-price divergence", endpoint: ENDPOINTS.ohlcv },
-  { key: "liqFdv", label: "Liquidity / FDV stress", endpoint: ENDPOINTS.pools },
-  { key: "gtHolder", label: "GT + holder decay", endpoint: ENDPOINTS.gt },
+const ROWS: { key: keyof typeof WEIGHTS; label: string }[] = [
+  { key: "liquidityVelocity", label: "Liquidity change" },
+  { key: "buySellCollapse", label: "Buy and sell pressure" },
+  { key: "volumePrice", label: "Volume versus price" },
+  { key: "liqFdv", label: "Liquidity versus value" },
+  { key: "gtHolder", label: "Security and holders" },
 ];
 
-function endpointFor(template: string, mint: string, pool: string) {
-  const path = template.replaceAll("{mint}", mint).replaceAll("{pool}", pool);
-  return template.includes("ohlcv") ? `${path}?aggregate=5&limit=24` : path;
+function oneDecimal(n: number) {
+  const rounded = Math.round(n * 10) / 10;
+  return Number.isInteger(rounded) ? String(Math.trunc(rounded)) : rounded.toFixed(1);
+}
+
+function ratioPercent(part: number, whole: number) {
+  const pct = (part / Math.max(1, whole)) * 100;
+  if (Math.abs(pct) < 1) return `${pct.toFixed(2)}%`;
+  return `${oneDecimal(pct)}%`;
+}
+
+function clock(iso: string) {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+}
+
+function soften(text: string, score: number, threshold: number) {
+  if (/eject line|cover closed|tripwire|smart parachute|no ejection|distributing at|avionics/i.test(text)) {
+    const rounded = Math.round(score);
+    if (score >= threshold) {
+      return `Risk score is ${rounded}, at or above your ${threshold} auto-exit threshold. Exit now or turn on Auto-Protect.`;
+    }
+    return `Risk score is ${rounded} (below your ${threshold} auto-exit threshold). Keep monitoring or turn on Auto-Protect.`;
+  }
+  return text;
 }
 
 export function ThreatBrief({
@@ -22,7 +46,8 @@ export function ThreatBrief({
   triage,
   executor,
   ready,
-  cite,
+  tokenCount,
+  threshold,
   onToggle,
   onGround,
 }: {
@@ -32,10 +57,21 @@ export function ThreatBrief({
   triage: TriageResult | null;
   executor: string | null;
   ready: boolean;
-  cite: string | null;
+  tokenCount: number;
+  threshold: number;
   onToggle: () => void;
   onGround: () => void;
 }) {
+  const liquidityChange =
+    holding.liquidity5mAgo > 0 ? (1 - holding.liquidityUsd / holding.liquidity5mAgo) * 100 : holding.priceChange5m;
+  const metrics = [
+    `5m liquidity change: ${oneDecimal(liquidityChange)}% (${compactMoney(holding.liquidityUsd)})`,
+    `5m activity: ${holding.buys5m} buys · ${holding.sells5m} sells`,
+    `Liquidity / value: ${ratioPercent(holding.liquidityUsd, holding.fdv)}`,
+    `Security score: ${Math.round(holding.gtScore)} / 100 · Top holder ${oneDecimal(holding.topHolderPct)}%`,
+  ];
+  const updated = clock(holding.citedAt);
+
   return (
     <div className="border-t border-white/10 pt-5">
       <button
@@ -52,16 +88,17 @@ export function ThreatBrief({
             {triage.verdict === "EJECT_NOW" ? "High risk" : triage.verdict === "WATCH" ? "Watch" : "Safe"} · exit into{" "}
             {triage.landingPad} · {triage.groundedBy === "grok" ? "Grok" : "Local check"}
           </p>
-          <p className="mt-2 text-sm leading-relaxed">{triage.rationale}</p>
-          <ul className="mt-3 space-y-2">
-            {triage.citations.map((c) => (
-              <li key={c.metric} className="text-xs text-slate">
-                {c.metric}: {c.value}
-                <span className="mt-1 block overflow-x-auto font-mono whitespace-nowrap">{c.sourceEndpoint}</span>
-                <span className="block font-mono">{c.timestamp}</span>
+          <p className="mt-2 text-sm leading-relaxed">{soften(triage.rationale, holding.score, threshold)}</p>
+          <ul className="mt-3 space-y-1.5">
+            {metrics.map((line) => (
+              <li key={line} className="text-sm text-slate">
+                {line}
               </li>
             ))}
           </ul>
+          <p className="mt-3 text-xs text-slate">
+            Source: CoinGecko on-chain data{updated ? ` · Updated ${updated}` : ""}
+          </p>
         </div>
       )}
       <button
@@ -75,37 +112,45 @@ export function ThreatBrief({
       {open && (
         <div className="mt-3 space-y-4">
           <Spark points={holding.spark} hot={holding.verdict === "EJECT_NOW"} />
-          <p className="text-sm text-slate">
-            Pool <span className="font-mono">{shortMint(holding.pool)}</span> · 5m buys/sells{" "}
-            <span className="font-mono tabular-nums">
-              {holding.buys5m}/{holding.sells5m}
-            </span>{" "}
-            · 5m change <span className="font-mono tabular-nums">{holding.priceChange5m}%</span>
-          </p>
-          <ul className="space-y-3">
+          <ul className="space-y-2">
             {ROWS.map((row) => (
-              <li key={row.key}>
-                <div className="flex items-center justify-between gap-3 text-sm">
-                  <span className="text-slate">
-                    {row.label} · {Math.round(WEIGHTS[row.key] * 100)}%
-                  </span>
-                  <span className="font-mono tabular-nums">{Math.round(holding.signals[row.key])}</span>
-                </div>
-                <span className="mt-1 block overflow-x-auto font-mono text-xs whitespace-nowrap text-slate">
-                  {endpointFor(row.endpoint, holding.mint, holding.pool)}
+              <li key={row.key} className="flex items-center justify-between gap-3 text-sm">
+                <span className="text-slate">
+                  {row.label} · {Math.round(WEIGHTS[row.key] * 100)}%
                 </span>
-                <span className="block font-mono text-xs text-slate">{holding.citedAt}</span>
+                <span className="font-mono tabular-nums">{Math.round(holding.signals[row.key])}</span>
               </li>
             ))}
           </ul>
-          <p className="overflow-x-auto font-mono text-xs whitespace-nowrap text-slate">Mint {holding.mint}</p>
-          <p className="text-sm text-slate">
-            {ready ? "Auto-Pilot live and ready" : "Auto-Pilot is simulated until the executor and Jupiter are both set"}
-          </p>
-          {executor && <p className="overflow-x-auto font-mono text-xs whitespace-nowrap text-slate">Executor {executor}</p>}
-          {cite && <p className="overflow-x-auto font-mono text-xs whitespace-nowrap text-slate">{cite}</p>}
+          <CopyLine label="Token" value={holding.mint} />
+          <p className="text-sm text-slate">{ready ? "Auto-Protect is live and ready." : "Auto-Protect stays simulated until the executor and Jupiter are both set."}</p>
+          {executor && <CopyLine label="Executor" value={executor} />}
+          <p className="text-sm leading-relaxed text-slate">Data source: CoinGecko On-Chain · {tokenCount} tokens scanned</p>
         </div>
       )}
+    </div>
+  );
+}
+
+function CopyLine({ label, value }: { label: string; value: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <div className="flex items-start justify-between gap-3">
+      <p className="min-w-0 text-sm break-all text-slate">
+        {label} <span className="font-mono text-hud">{shortMint(value)}</span>
+      </p>
+      <button
+        type="button"
+        className="shrink-0 text-xs text-slate"
+        onClick={() => {
+          void navigator.clipboard.writeText(value).then(() => {
+            setCopied(true);
+            window.setTimeout(() => setCopied(false), 1200);
+          });
+        }}
+      >
+        {copied ? "Copied" : "Copy"}
+      </button>
     </div>
   );
 }

@@ -61,10 +61,8 @@ export function deterministicTriage(req: TriageRequest): TriageResult {
   const landingPad = suggestPad(req.narrative, req.priceChange5m);
   const rationale =
     req.verdictHint === "EJECT_NOW"
-      ? `${req.symbol} scored ${req.score} against a ${req.threshold} tripwire. Liquidity left the pool while sells overwhelmed buys. Smart Parachute maps this tape to ${landingPad}.`
-      : req.verdictHint === "WATCH"
-        ? `${req.symbol} is distributing at ${req.score}, still under the ${req.threshold} eject line. Keep the cover closed.`
-        : `${req.symbol} is inside tolerance at ${req.score}. No ejection.`;
+      ? `${req.symbol} risk score is ${Math.round(req.score)}, at or above your ${req.threshold} auto-exit threshold. Exit now or turn on Auto-Protect.`
+      : `${req.symbol} risk score is ${Math.round(req.score)} (below your ${req.threshold} auto-exit threshold). Keep monitoring or turn on Auto-Protect.`;
   return {
     verdict: req.verdictHint,
     landingPad,
