@@ -30,6 +30,16 @@ export function bareBlinkPayload(origin: string) {
   };
 }
 
+export function blinkDescription(q: Pick<BlinkQuery, "score" | "saved" | "pad">) {
+  const score = Math.round(q.score);
+  const exit = `Non-custodial Jupiter exit into ${q.pad}. You sign in your wallet.`;
+  if (q.saved > 0) {
+    const saved = Number.isInteger(q.saved) ? q.saved.toLocaleString("en-US") : q.saved.toLocaleString("en-US", { maximumFractionDigits: 2 });
+    return `Risk score ${score}/100 · $${saved} saved · ${exit}`;
+  }
+  return `Risk score ${score}/100 · ${exit}`;
+}
+
 export function blinkPayload(origin: string, q: BlinkQuery) {
   const pad = LANDING_PADS[q.pad];
   const params = new URLSearchParams({
@@ -44,7 +54,7 @@ export function blinkPayload(origin: string, q: BlinkQuery) {
     type: "action",
     icon: `${origin}/og.png`,
     title: "Mayday — Emergency Wallet Rescue",
-    description: `Structural score ${q.score}. $${q.saved} saved versus holding. Non-custodial — you sign. Landing mint ${pad.mint}.`,
+    description: blinkDescription(q),
     label: "Mayday — Emergency Wallet Rescue",
     links: {
       actions: [
