@@ -152,6 +152,55 @@ function compileFitting(
   return { transaction: null, legs: [] as ApproveLeg[], trimmed };
 }
 
+/** The executor is already approved, so arming does not need another signature. */
+export async function readExistingDelegation(input: {
+  owner: string;
+  mint: string;
+  delegate: string;
+}): Promise<ApproveLeg | null> {
+  if (delegationBlockReason(input.mint)) return null;
+  const { web3, spl } = await solana();
+  let owner: InstanceType<Web3["PublicKey"]>;
+  let mint: InstanceType<Web3["PublicKey"]>;
+  let delegate: InstanceType<Web3["PublicKey"]>;
+  try {
+    owner = new web3.PublicKey(input.owner);
+    mint = new web3.PublicKey(input.mint);
+    delegate = new web3.PublicKey(input.delegate);
+  } catch {
+    return null;
+  }
+  const connection = new web3.Connection(browserRpc(), "confirmed");
+  const mintInfo = await connection.getAccountInfo(mint);
+  if (!mintInfo || mintInfo.data.length < 45) return null;
+  const programId = mintInfo.owner.toBase58();
+  if (programId !== TOKEN_PROGRAM_ID_STR && programId !== TOKEN_2022_PROGRAM_ID_STR) return null;
+  const ata = spl.getAssociatedTokenAddressSync(mint, owner, false, mintInfo.owner);
+  const parsed = await connection.getParsedAccountInfo(ata);
+  const data = parsed.value?.data;
+  if (!data || typeof data === "string" || !("parsed" in data)) return null;
+  const info = (
+    data.parsed as {
+      info?: {
+        delegate?: string | null;
+        delegatedAmount?: { amount?: string; decimals?: number };
+        tokenAmount?: { decimals?: number };
+      };
+    }
+  ).info;
+  const amount = info?.delegatedAmount?.amount ?? "0";
+  if (!info || info.delegate !== delegate.toBase58() || !/^\d+$/.test(amount) || amount === "0") return null;
+  const decimals = info.delegatedAmount?.decimals ?? info.tokenAmount?.decimals ?? -1;
+  if (!Number.isInteger(decimals) || decimals < 0 || decimals > 18) return null;
+  return {
+    mint: input.mint,
+    userInputAta: ata.toBase58(),
+    tokenProgramId: programId,
+    approvedRawAmount: amount,
+    decimals,
+  };
+}
+
 /** Approve the executor for this mint's ATA and the exact raw balance. User signs. */
 export async function createDelegatedApproveTransaction(input: {
   owner: string;

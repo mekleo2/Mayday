@@ -682,6 +682,33 @@ function rescueReceipt(row: GuardRow, score: number, simulated: boolean, signatu
   };
 }
 
+async function activeDelegation(wallet: string, mint: string, ata: string, program: string) {
+  const identity = executorIdentity();
+  if (!identity.executorPublicKey || !onCurve(wallet) || !isMint(mint) || !isMint(ata)) return null;
+  try {
+    const derived = getAssociatedTokenAddressSync(
+      new PublicKey(mint),
+      new PublicKey(wallet),
+      false,
+      programOf(program),
+    ).toBase58();
+    if (derived !== ata) return null;
+    const connection = new Connection(rpcUrl(), "confirmed");
+    const info = await connection.getParsedAccountInfo(new PublicKey(ata));
+    const parsed = info.value?.data;
+    if (!parsed || typeof parsed === "string" || !("parsed" in parsed)) return null;
+    const account = (
+      parsed.parsed as { info?: { delegate?: string | null; delegatedAmount?: { amount?: string; decimals?: number } } }
+    ).info;
+    const amount = account?.delegatedAmount?.amount ?? "0";
+    if (!account || account.delegate !== identity.executorPublicKey || !/^\d+$/.test(amount) || amount === "0") return null;
+    const decimals = account.delegatedAmount?.decimals;
+    return { amount, decimals: Number.isInteger(decimals) ? Number(decimals) : null };
+  } catch {
+    return null;
+  }
+}
+
 async function delegateCleared(row: GuardRow) {
   if (row.demo || !onCurve(row.walletAddress) || !isMint(row.userInputAta)) return false;
   try {
@@ -862,13 +889,22 @@ export async function armAutoPilotGuard(input: {
   if (!demo && !onCurve(input.walletAddress)) throw new Error("Connect a mainnet wallet before arming Auto-Pilot.");
   if (!demo && isArchivedMint(input.mint)) throw new Error("Archived demo mints cannot be delegated.");
   if (!isPad(input.parachutePad)) throw new Error("Pick a landing pad.");
-  const raw = input.approvedRawAmount.replace(/\D/g, "");
-  if (!raw || raw === "0") throw new Error("This mint has no raw balance to delegate.");
+  const rawAmount = input.approvedRawAmount.replace(/\D/g, "");
+  if (!rawAmount || rawAmount === "0") throw new Error("This mint has no raw balance to delegate.");
   const program = demo ? TOKEN_PROGRAM_ID_STR : input.tokenProgramId;
   if (program !== TOKEN_PROGRAM_ID_STR && program !== TOKEN_2022_PROGRAM_ID_STR) {
     throw new Error("Unsupported token program.");
   }
-  if (!demo && !SIG_RE.test(input.approveSignature ?? "")) throw new Error("Approve the delegate in your wallet before arming.");
+  let approveSignature = demo ? null : input.approveSignature;
+  let raw = rawAmount;
+  let decimals = Math.max(0, Math.min(18, Math.round(input.decimals || 0)));
+  if (!demo && !SIG_RE.test(approveSignature ?? "")) {
+    const live = await activeDelegation(input.walletAddress, input.mint, input.userInputAta, program);
+    if (!live) throw new Error("Approve the delegate in your wallet before arming.");
+    raw = live.amount;
+    if (live.decimals != null) decimals = live.decimals;
+    approveSignature = null;
+  }
   const existing = await readPair(input.walletAddress, input.mint);
   if (existing?.status === "EXECUTING") throw new Error("This mint is already being rescued.");
   if (existing?.status === "ARMED" && existing.drillNonce !== input.previousNonce) {
@@ -882,7 +918,7 @@ export async function armAutoPilotGuard(input: {
     walletAddress: input.walletAddress,
     mint: input.mint,
     symbol,
-    decimals: Math.max(0, Math.min(18, Math.round(input.decimals || 0))),
+    decimals,
     tokenProgramId: program,
     userInputAta: demo ? demoAta(input.mint) : input.userInputAta,
     approvedRawAmount: raw,
@@ -897,7 +933,7 @@ export async function armAutoPilotGuard(input: {
     note: null,
     demo,
     drillNonce: nonce(),
-    approveSignature: demo ? null : input.approveSignature,
+    approveSignature,
   };
   if (!demo && !isMint(row.userInputAta)) throw new Error("Token account is not a Solana address.");
   if (!demo) {

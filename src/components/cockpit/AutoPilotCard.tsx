@@ -140,20 +140,34 @@ export function AutoPilotCard({
       let userInputAta = "11111111111111111111111111111111";
       let approvedRawAmount = holding.rawAmount && /^\d+$/.test(holding.rawAmount) ? holding.rawAmount : "1000000";
       let approveSignature: string | null = null;
+      let resumed = false;
       if (!demo) {
         if (!board.executorPublicKey) throw new Error("Set the executor public key before arming a live wallet.");
         const lib = await import("@/lib/seat/delegate");
-        const built = await lib.createDelegatedApproveTransaction({
+        const existing = await lib.readExistingDelegation({
           owner: wallet,
           mint: holding.mint,
           delegate: board.executorPublicKey,
         });
-        const signed = await signVersioned(built.transaction);
-        approveSignature = await lib.submitSignedTransaction(signed.serialize());
-        decimals = built.decimals;
-        tokenProgramId = built.tokenProgramId;
-        userInputAta = built.userInputAta;
-        approvedRawAmount = built.approvedRawAmount;
+        if (existing) {
+          resumed = true;
+          decimals = existing.decimals;
+          tokenProgramId = existing.tokenProgramId;
+          userInputAta = existing.userInputAta;
+          approvedRawAmount = existing.approvedRawAmount;
+        } else {
+          const built = await lib.createDelegatedApproveTransaction({
+            owner: wallet,
+            mint: holding.mint,
+            delegate: board.executorPublicKey,
+          });
+          const signed = await signVersioned(built.transaction);
+          approveSignature = await lib.submitSignedTransaction(signed.serialize());
+          decimals = built.decimals;
+          tokenProgramId = built.tokenProgramId;
+          userInputAta = built.userInputAta;
+          approvedRawAmount = built.approvedRawAmount;
+        }
       }
       const previous = guard ? sessionStorage.getItem(nonceKey(guard.id)) ?? "" : "";
       const armedGuard = await armAutoPilot({
@@ -180,7 +194,9 @@ export function AutoPilotCard({
       onNote(
         demo
           ? "Auto-Pilot armed on the demo tape. No delegation was signed."
-          : "Auto-Pilot armed. Only this mint's exact balance is delegated.",
+          : resumed
+            ? "On-chain approval was already confirmed. Auto-Pilot is now watching this mint."
+            : "Auto-Pilot armed. Only this mint's exact balance is delegated.",
       );
     } catch (err) {
       setError(messageOf(err));
