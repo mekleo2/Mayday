@@ -81,6 +81,8 @@ export function AutoPilotCard({
   onMeta,
   onRescue,
   onNote,
+  onWalletRefresh,
+  guardRefreshTick = 0,
 }: {
   holding: Holding;
   holdings: Holding[];
@@ -99,6 +101,8 @@ export function AutoPilotCard({
   onMeta?: (meta: { executor: string | null; ready: boolean; tapeNote: string | null }) => void;
   onRescue: (receipt: Receipt) => void;
   onNote: (note: string) => void;
+  onWalletRefresh?: () => void;
+  guardRefreshTick?: number;
 }) {
   const [guard, setGuard] = useState<AutoPilotView | null>(null);
   const [roster, setRoster] = useState<Record<string, AutoPilotStatus>>({});
@@ -140,6 +144,9 @@ export function AutoPilotCard({
   const seenStatus = useRef<Record<string, AutoPilotStatus>>({});
   const onRescueRef = useRef(onRescue);
   onRescueRef.current = onRescue;
+  const onWalletRefreshRef = useRef(onWalletRefresh);
+  onWalletRefreshRef.current = onWalletRefresh;
+  const refreshGuardsRef = useRef<() => Promise<void>>(async () => {});
 
   useEffect(() => {
     if (!wallet) {
@@ -174,6 +181,7 @@ export function AutoPilotCard({
         if (board.guard && seenStatus.current[mint] && seenStatus.current[mint] !== "EXECUTED" && status === "EXECUTED") {
           const row = armable.find((item) => item.mint === mint) ?? holding;
           onRescueRef.current(receiptFromGuard(board.guard, row));
+          onWalletRefreshRef.current?.();
         }
         if (status) seenStatus.current[mint] = status;
         if (mint === holding.mint) setGuard(board.guard);
@@ -182,6 +190,7 @@ export function AutoPilotCard({
       setRosterReady(true);
     }
 
+    refreshGuardsRef.current = refresh;
     void refresh();
     if (demo) {
       return () => {
@@ -201,6 +210,13 @@ export function AutoPilotCard({
       document.removeEventListener("visibilitychange", onVisible);
     };
   }, [wallet, holding, armable, mintKey, demo]);
+
+  const seenGuardTick = useRef(0);
+  useEffect(() => {
+    if (!guardRefreshTick || guardRefreshTick === seenGuardTick.current) return;
+    seenGuardTick.current = guardRefreshTick;
+    void refreshGuardsRef.current();
+  }, [guardRefreshTick]);
 
   function padFor(row: Holding): Pad {
     if (usdcSafe || row.mint !== holding.mint) return "USDC";
@@ -279,6 +295,8 @@ export function AutoPilotCard({
       sessionStorage.setItem(nonceKey(armedGuard.guard.id), armedGuard.drillNonce);
       setGuard(armedGuard.guard);
       setRoster((prev) => ({ ...prev, [holding.mint]: "ARMED" }));
+      seenStatus.current[holding.mint] = "ARMED";
+      void refreshGuardsRef.current();
       onNote(
         demo
           ? "Auto-Pilot armed on the demo tape. No delegation was signed."
@@ -374,6 +392,8 @@ export function AutoPilotCard({
         if (armedGuard.guard.mint === holding.mint) setGuard(armedGuard.guard);
       }
       setRoster(nextRoster);
+      for (const armedGuard of batch.armed) seenStatus.current[armedGuard.guard.mint] = "ARMED";
+      void refreshGuardsRef.current();
       const symbols = batch.armed.map((row) => row.guard.symbol).join(", ");
       if (batch.armed.length === 0) {
         setError(batch.failed[0]?.error ?? "No guards were armed.");
@@ -435,6 +455,8 @@ export function AutoPilotCard({
       sessionStorage.removeItem(nonceKey(guard.id));
       setGuard(next.guard);
       setRoster((prev) => ({ ...prev, [next.guard.mint]: next.guard.status }));
+      seenStatus.current[next.guard.mint] = next.guard.status;
+      void refreshGuardsRef.current();
       onNote(demo ? "Auto-Pilot disarmed." : "Delegation revoked. Auto-Pilot is disarmed.");
     } catch (err) {
       setError(messageOf(err));

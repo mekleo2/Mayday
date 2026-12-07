@@ -69,9 +69,55 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
   const [rwa, setRwa] = useState<RwaChanges>(() => archivedRwa());
   const [rwaLive, setRwaLive] = useState(false);
   const [scanning, setScanning] = useState(false);
+  const [guardRefreshTick, setGuardRefreshTick] = useState(0);
   const [deltaBusy, setDeltaBusy] = useState(false);
   const [deltaNote, setDeltaNote] = useState<string | null>(null);
   const scanned = useRef<string | null>(null);
+  const walletRef = useRef<string | null>(null);
+  walletRef.current = seat.demo ? null : seat.publicKey;
+  const balanceTimer = useRef<number | null>(null);
+
+  const pullBalances = useCallback(async (address: string, keepSelection: boolean) => {
+    setScanning(true);
+    try {
+      const scan = await scanWallet({ data: { address } });
+      if (walletRef.current !== address) return;
+      setRwa(scan.rwa);
+      setRwaLive(scan.rwaLive);
+      setFlight(scan.flight);
+      if (scan.live && scan.holdings.length > 0) {
+        setLiveHoldings(scan.holdings);
+        setSelectedId((current) =>
+          keepSelection && scan.holdings.some((row) => row.id === current) ? current : scan.holdings[0].id,
+        );
+      } else if (!keepSelection) {
+        setLiveHoldings(null);
+        setSelectedId("claw");
+      }
+      if (!keepSelection) setWalletNote(scan.reason);
+    } catch {
+      if (!keepSelection && walletRef.current === address) setWalletNote("Wallet scan failed. Archived demo tape stays up.");
+    } finally {
+      if (walletRef.current === address) setScanning(false);
+    }
+  }, []);
+
+  const refreshBalancesSoon = useCallback(
+    (address: string) => {
+      void pullBalances(address, true);
+      if (balanceTimer.current) window.clearTimeout(balanceTimer.current);
+      balanceTimer.current = window.setTimeout(() => {
+        void pullBalances(address, true);
+      }, 3000);
+    },
+    [pullBalances],
+  );
+
+  useEffect(() => {
+    return () => {
+      if (balanceTimer.current) window.clearTimeout(balanceTimer.current);
+    };
+  }, []);
 
   useEffect(() => {
     setLocal(readSquadron());
@@ -105,34 +151,10 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
     }
     if (scanned.current === seat.publicKey) return;
     scanned.current = seat.publicKey;
-    let cancel = false;
     setScanning(true);
     setWalletNote("Reading CoinGecko balances, PnL, and trades…");
-    scanWallet({ data: { address: seat.publicKey } })
-      .then((scan) => {
-        if (cancel) return;
-        setRwa(scan.rwa);
-        setRwaLive(scan.rwaLive);
-        setFlight(scan.flight);
-        if (scan.live && scan.holdings.length > 0) {
-          setLiveHoldings(scan.holdings);
-          setSelectedId(scan.holdings[0].id);
-        } else {
-          setLiveHoldings(null);
-          setSelectedId("claw");
-        }
-        setWalletNote(scan.reason);
-      })
-      .catch(() => {
-        if (!cancel) setWalletNote("Wallet scan failed. Archived demo tape stays up.");
-      })
-      .finally(() => {
-        if (!cancel) setScanning(false);
-      });
-    return () => {
-      cancel = true;
-    };
-  }, [seat.demo, seat.publicKey]);
+    void pullBalances(seat.publicKey, false);
+  }, [seat.demo, seat.publicKey, pullBalances]);
 
   const tape = useMemo(() => {
     const source = liveHoldings ?? baseHoldings();
@@ -302,6 +324,10 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
       setDeltaNote(null);
       setPhase("done");
       setWalletNote(exec.solscan ? `Confirmed. ${exec.solscan}` : "Confirmed on mainnet.");
+      if (seat.publicKey) {
+        refreshBalancesSoon(seat.publicKey);
+        setGuardRefreshTick((n) => n + 1);
+      }
       const totals = await recordSquadron({
         data: { id, savedUsd: 0, signature: exec.signature },
       }).catch(() => null);
@@ -548,6 +574,10 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
               );
             }}
             onNote={setWalletNote}
+            onWalletRefresh={() => {
+              if (seat.publicKey && !seat.demo) void pullBalances(seat.publicKey, true);
+            }}
+            guardRefreshTick={guardRefreshTick}
           />
           <EjectorSwitch
             suggested={suggested}
