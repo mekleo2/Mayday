@@ -1,6 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
-import { Bezel } from "@/components/cockpit/Bezel";
-import { LANDING_PADS, type Pad } from "@/lib/seat/constants";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { type Pad } from "@/lib/seat/constants";
 import { armAutoPilot, armAutoPilotBatch, disarmAutoPilot, readAutoPilot, triggerAutoPilot } from "@/lib/seat/autopilot.functions";
 import type { AutoPilotStatus, AutoPilotView } from "@/lib/seat/autopilot.types";
 import { TOKEN_PROGRAM_ID_STR, delegationBlockReason } from "@/lib/seat/delegate-policy";
@@ -44,6 +43,8 @@ export function AutoPilotCard({
   signVersioned,
   pickedMints,
   onRoster,
+  armAllTick = 0,
+  onMeta,
   onRescue,
   onNote,
 }: {
@@ -60,6 +61,8 @@ export function AutoPilotCard({
   signVersioned: (tx: unknown) => Promise<{ serialize: () => Uint8Array }>;
   pickedMints: string[];
   onRoster: (roster: Record<string, AutoPilotStatus>) => void;
+  armAllTick?: number;
+  onMeta?: (meta: { executor: string | null; ready: boolean }) => void;
   onRescue: (receipt: Receipt) => void;
   onNote: (note: string) => void;
 }) {
@@ -84,6 +87,17 @@ export function AutoPilotCard({
   useEffect(() => {
     onRoster(roster);
   }, [roster, onRoster]);
+
+  useEffect(() => {
+    onMeta?.({ executor, ready: broadcastReady });
+  }, [executor, broadcastReady, onMeta]);
+
+  const seenArmAll = useRef(0);
+  useEffect(() => {
+    if (!armAllTick || armAllTick === seenArmAll.current) return;
+    seenArmAll.current = armAllTick;
+    void armAll();
+  }, [armAllTick]);
 
   useEffect(() => {
     if (!wallet) {
@@ -391,121 +405,86 @@ export function AutoPilotCard({
   }
 
   const locked = disabled || busy !== null;
+  const exitName = pad === "GLDx" ? "gold" : pad === "SPYx" ? "the S&P 500" : pad === "NVDAx" ? "Nvidia" : "USDC";
+  const selectedReady = armable.some(
+    (row) => pickedMints.includes(row.mint) && roster[row.mint] !== "ARMED" && roster[row.mint] !== "EXECUTING",
+  );
 
   return (
-    <Bezel className="p-4">
-      <h3 className="font-mono text-xs tracking-widest text-slate">AUTO-PILOT GUARD · 24/7</h3>
-      <p className="mt-2 border border-cyan px-2 py-2 font-mono text-xs leading-relaxed text-cyan">
-        SCOPED SPL DELEGATE • TOKENS STAY IN YOUR WALLET • 1-CLICK REVOKE
+    <div className="border-t border-white/10 pt-5">
+      <h3 className="text-base font-semibold">24/7 Auto-Protect</h3>
+      <p className="mt-2 text-sm leading-relaxed text-slate">
+        Your tokens stay in your wallet. Mayday automatically swaps to {exitName} if liquidity collapses — even while you
+        sleep. Revoke anytime.
       </p>
-      <p className="mt-2 font-mono text-xs leading-relaxed text-slate">
-        {broadcastReady
-          ? "Executor key is ready. A real EJECT_NOW can broadcast one delegated swap."
-          : "Rescue stays simulated until the executor key and Jupiter are both configured."}
-      </p>
-      {executor && (
-        <p className="mt-1 overflow-x-auto font-mono text-xs whitespace-nowrap text-cyan">{executor}</p>
-      )}
       {mismatch && (
-        <p className="mt-2 font-mono text-xs leading-relaxed text-amber">
-          The published executor pubkey does not match the private key. Live arming uses the key that can sign.
-        </p>
+        <p className="mt-2 text-sm text-amber">The published executor address does not match the signing key. Live protection uses the key that can sign.</p>
       )}
       {rosterReady && armable.length > 0 && (
-        <p className="mt-2 font-mono text-xs leading-relaxed text-slate">
-          {watched} of {armable.length} non-safe-haven SPL watched
+        <p className="mt-2 text-sm text-slate">
+          {watched} of {armable.length} tokens protected
         </p>
       )}
-      {armable.length === 0 && (
-        <p className="mt-2 font-mono text-xs leading-relaxed text-slate">No non-safe-haven SPL holdings to arm.</p>
-      )}
-      {armable.length > 8 && (
-        <p className="mt-2 font-mono text-xs leading-relaxed text-slate">
-          One signature arms up to 8. Extra ticks stay on the radar for the next signature.
-        </p>
-      )}
+      {armable.length === 0 && <p className="mt-2 text-sm text-slate">No tokens here can be protected. USDC and safe assets stay put.</p>}
       {armed && guard && (
-        <div className="mt-3 border border-emerald px-2 py-2">
-          <p className="font-mono text-xs tracking-widest text-emerald">ARMED • WATCHING 24/7</p>
-          <p className="mt-1 text-sm text-hud">
-            {guard.symbol} into {guard.parachutePad}
-          </p>
-          <p className="overflow-x-auto font-mono text-xs whitespace-nowrap text-cyan">
-            {LANDING_PADS[guard.parachutePad].mint}
-          </p>
-          <p className="mt-1 overflow-x-auto font-mono text-xs whitespace-nowrap text-slate">
-            raw {guard.approvedRawAmount}
-          </p>
-          {guard.parachutePad !== pad && (
-            <p className="mt-1 font-mono text-xs leading-relaxed text-amber">Re-arm to point the parachute at {pad}.</p>
-          )}
-        </div>
-      )}
-      {guard?.status === "EXECUTING" && (
-        <p className="mt-3 font-mono text-xs leading-relaxed text-amber">
-          RESCUE IN FLIGHT{guard.note ? ` · ${guard.note}` : ""}
+        <p className="mt-3 text-sm text-emerald">
+          Protected 24/7 · {guard.symbol} exits into {guard.parachutePad}
+          {guard.parachutePad !== pad ? `. Turn it on again to switch the exit to ${pad}.` : "."}
         </p>
       )}
+      {guard?.status === "EXECUTING" && <p className="mt-3 text-sm text-amber">Rescue in progress{guard.note ? ` · ${guard.note}` : ""}</p>}
       {guard?.status === "EXECUTED" && (
-        <p className="mt-3 font-mono text-xs leading-relaxed text-emerald">
-          RESCUE COMPLETE
-          {guard.solscan ? " · signature recorded" : " · simulated drill"}
-        </p>
+        <p className="mt-3 text-sm text-emerald">{guard.solscan ? "Rescue complete. Signature recorded." : "Rescue drill complete."}</p>
       )}
-      {blocked && <p className="mt-2 font-mono text-xs leading-relaxed text-amber">{blocked}</p>}
-      {error && <p className="mt-2 font-mono text-xs leading-relaxed text-amber">{error}</p>}
-      <button
-        type="button"
-        onClick={armSelected}
-        disabled={
-          locked ||
-          !armable.some(
-            (row) =>
-              pickedMints.includes(row.mint) && roster[row.mint] !== "ARMED" && roster[row.mint] !== "EXECUTING",
-          )
-        }
-        className="mt-3 min-h-11 w-full border border-cyan font-mono text-xs tracking-widest text-cyan disabled:opacity-50"
-      >
-        {busy === "arm-selected" ? "ARMING SELECTED…" : "ARM SELECTED (1-SIGNATURE)"}
-      </button>
-      <button
-        type="button"
-        onClick={armAll}
-        disabled={locked || armable.length === 0 || (Boolean(wallet) && (!rosterReady || unarmedTop.length === 0))}
-        className="mt-3 min-h-11 w-full border border-cyan font-mono text-xs tracking-widest text-cyan disabled:opacity-50"
-      >
-        {busy === "arm-all" ? "ARMING ALL…" : "ARM ALL (1-SIGNATURE)"}
-      </button>
+      {blocked && <p className="mt-2 text-sm text-amber">{plainBlock(blocked)}</p>}
+      {error && <p className="mt-2 text-sm text-amber">{error}</p>}
+      {selectedReady && (
+        <button
+          type="button"
+          onClick={armSelected}
+          disabled={locked}
+          className="mt-4 min-h-11 w-full rounded-xl border border-white/10 text-sm font-medium disabled:opacity-50"
+        >
+          {busy === "arm-selected" ? "Protecting selected…" : "Protect selected (1 signature)"}
+        </button>
+      )}
       {!armed && !inFlight && (
         <button
           type="button"
           onClick={arm}
           disabled={locked || Boolean(blocked)}
-          className="mt-3 min-h-11 w-full border border-cyan font-mono text-xs tracking-widest text-cyan disabled:opacity-50"
+          className="mt-3 min-h-11 w-full rounded-xl bg-white text-sm font-semibold text-[#090A0C] disabled:opacity-50"
         >
-          {busy === "arm" ? "ARMING…" : "ARM AUTO-PILOT"}
+          {busy === "arm" ? "Turning on…" : "Turn on Auto-Protect"}
         </button>
       )}
       {armed && (
-        <div className="mt-3 flex flex-col gap-2">
+        <div className="mt-3 flex flex-col gap-2 sm:flex-row">
           <button
             type="button"
             onClick={disarm}
             disabled={locked}
-            className="min-h-11 w-full border border-amber font-mono text-xs tracking-widest text-amber disabled:opacity-50"
+            className="min-h-11 flex-1 rounded-xl border border-white/10 text-sm font-medium disabled:opacity-50"
           >
-            {busy === "disarm" ? "REVOKING…" : "DISARM / REVOKE"}
+            {busy === "disarm" ? "Turning off…" : "Turn off"}
           </button>
           <button
             type="button"
             onClick={drill}
             disabled={locked}
-            className="min-h-11 w-full border border-red font-mono text-xs tracking-widest text-red disabled:opacity-50"
+            className="min-h-11 flex-1 rounded-xl bg-white/5 text-sm font-medium text-red disabled:opacity-50"
           >
-            {busy === "drill" ? "TRIGGERING…" : "SIMULATE 3AM RUG TRIGGER"}
+            {busy === "drill" ? "Testing…" : "Test 3AM rescue"}
           </button>
         </div>
       )}
-    </Bezel>
+    </div>
   );
+}
+
+function plainBlock(reason: string) {
+  if (reason.includes("USDC")) return "USDC is already a safe exit. Pick a token to protect.";
+  if (reason.includes("xStocks")) return "This is already a safe asset.";
+  if (reason.includes("SOL")) return "SOL stays in your wallet. Pick a token instead.";
+  return reason;
 }

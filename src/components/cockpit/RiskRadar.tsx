@@ -1,20 +1,24 @@
-import { Radar } from "lucide-react";
-import { Bezel } from "@/components/cockpit/Bezel";
-import { money } from "@/components/cockpit/format";
+import { compactMoney, money } from "@/components/cockpit/format";
 import type { AutoPilotStatus } from "@/lib/seat/autopilot.types";
 import { delegationBlockReason } from "@/lib/seat/delegate-policy";
 import type { ScoredHolding } from "@/lib/seat/types";
 
 function tone(v: ScoredHolding["verdict"]) {
-  if (v === "EJECT_NOW") return "text-red border-red";
-  if (v === "WATCH") return "text-amber border-amber";
-  return "text-emerald border-emerald";
+  if (v === "EJECT_NOW") return "bg-red/15 text-red";
+  if (v === "WATCH") return "bg-amber/15 text-amber";
+  return "bg-emerald/15 text-emerald";
 }
 
 function bar(v: ScoredHolding["verdict"]) {
   if (v === "EJECT_NOW") return "bg-red";
   if (v === "WATCH") return "bg-amber";
   return "bg-emerald";
+}
+
+function label(v: ScoredHolding["verdict"]) {
+  if (v === "EJECT_NOW") return "High risk";
+  if (v === "WATCH") return "Watch";
+  return "Safe";
 }
 
 export function RiskRadar({
@@ -33,66 +37,54 @@ export function RiskRadar({
   onToggleArm: (mint: string) => void;
 }) {
   return (
-    <Bezel>
-      <div className="flex items-center justify-between border-b border-line px-4 py-3">
-        <h2 className="flex items-center gap-2 text-sm font-semibold tracking-widest">
-          <Radar className="size-4 text-cyan" aria-hidden />
-          WALLET RISK RADAR
-        </h2>
-        <span className="font-mono text-xs text-slate">{holdings.length} SPL</span>
+    <section className="card min-w-0">
+      <div className="flex items-center justify-between px-4 py-4 sm:px-5">
+        <h2 className="text-base font-semibold">Your tokens</h2>
+        <span className="font-mono text-xs tabular-nums text-slate">{holdings.length}</span>
       </div>
-      <p className="border-b border-line px-4 py-2 font-mono text-xs leading-relaxed text-slate">
-        Tick tokens here, then Arm Selected. One signature covers up to 8.
-      </p>
       <ul>
         {holdings.map((h) => {
           const active = h.id === selectedId;
           const canArm = !delegationBlockReason(h.mint);
           const watching = watched[h.mint] === "ARMED" || watched[h.mint] === "EXECUTING";
           return (
-            <li key={h.id} className={`flex border-b border-line ${active ? "bg-elevated" : "bg-transparent"}`}>
+            <li key={h.id} className={`flex border-t border-white/10 ${active ? "bg-white/[0.03]" : ""}`}>
               {canArm ? (
-                <label className="flex items-center px-3">
+                <label className="flex items-center pl-4 sm:pl-5">
                   <input
                     type="checkbox"
-                    className="size-4 accent-cyan"
+                    className="size-4 accent-emerald"
                     checked={watching || Boolean(picked[h.mint])}
                     disabled={watching}
-                    aria-label={watching ? `${h.symbol} is already watched` : `Include ${h.symbol}`}
+                    aria-label={watching ? `${h.symbol} is protected` : `Protect ${h.symbol}`}
                     onChange={() => onToggleArm(h.mint)}
                   />
                 </label>
               ) : (
-                <span className="w-10 shrink-0" aria-hidden />
+                <span className="w-9 shrink-0" aria-hidden />
               )}
-              <button
-                type="button"
-                onClick={() => onSelect(h.id)}
-                className="flex min-w-0 flex-1 flex-col gap-2 px-4 py-3 text-left"
-              >
-                <div className="flex min-w-0 items-center justify-between gap-3">
+              <button type="button" onClick={() => onSelect(h.id)} className="flex min-w-0 flex-1 flex-col gap-2 px-4 py-4 text-left sm:pr-5">
+                <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <p className="font-semibold">${h.symbol}</p>
-                    <p className="font-mono text-xs text-slate">{h.name}</p>
+                    <p className="truncate text-sm text-slate">{h.name}</p>
                   </div>
-                  <div className="text-right">
-                    <p className="font-mono text-lg">{h.score}</p>
-                    <p className={`inline-block border px-1 font-mono text-xs ${tone(h.verdict)}`}>
-                      {h.verdict.replace("_", " ")}
-                    </p>
+                  <div className="flex shrink-0 flex-col items-end gap-1">
+                    <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${tone(h.verdict)}`}>{label(h.verdict)}</span>
+                    {watching && <span className="text-xs font-medium text-emerald">Protected</span>}
                   </div>
                 </div>
-                <div className="h-1.5 bg-void">
-                  <div className={`h-full ${bar(h.verdict)}`} style={{ width: `${h.score}%` }} />
+                <div className="h-1 overflow-hidden rounded-full bg-white/10">
+                  <div className={`h-full rounded-full ${bar(h.verdict)}`} style={{ width: `${h.score}%` }} />
                 </div>
-                <p className="font-mono text-xs text-slate">
-                  {money(h.usdValue)} · liq {money(h.liquidityUsd)}
+                <p className="font-mono text-xs tabular-nums text-slate">
+                  {money(h.usdValue)} · {compactMoney(h.liquidityUsd)} liq
                 </p>
               </button>
             </li>
           );
         })}
       </ul>
-    </Bezel>
+    </section>
   );
 }

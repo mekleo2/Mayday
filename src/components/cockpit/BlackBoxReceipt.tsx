@@ -23,42 +23,41 @@ export function BlackBoxReceipt({
   const held = receipt.liveHeldUsd ?? receipt.heldCounterfactualUsd;
   const auto = receipt.note.startsWith("AUTO-PILOT RESCUE");
   return (
-    <Bezel className="border-red p-4">
-      <div className="hazard mb-3 h-2" />
-      <p className="font-mono text-xs tracking-widest text-red">BLACK BOX</p>
+    <Bezel className="p-4">
+      <p className="text-sm font-medium text-emerald">Rescue receipt</p>
       <h3 className="mt-1 text-lg font-semibold">
-        {auto ? `Auto-Pilot rescued $${receipt.symbol}` : `Pulled the ripcord on $${receipt.symbol}`}
+        {auto ? `Auto-Protect sold $${receipt.symbol}` : `You exited $${receipt.symbol}`}
       </h3>
-      <p className="mt-2 font-mono text-2xl text-emerald">
+      <p className="mt-2 font-mono text-2xl tabular-nums text-emerald">
         Saved {money(saved)} ({saved >= 0 ? "+" : ""}
         {receipt.savedPct}% vs holding)
       </p>
-      <p className="mt-1 text-sm leading-relaxed text-hud">
+      <p className="mt-1 text-sm leading-relaxed text-slate">
         Landed in {receipt.pad}. Holding would be {money(held)}.
-        {receipt.liveLandedUsd != null ? ` Pad mark now ${money(receipt.liveLandedUsd)}.` : ""}
+        {receipt.liveLandedUsd != null ? ` That asset is now ${money(receipt.liveLandedUsd)}.` : ""}
       </p>
       <p className="mt-2 font-mono text-xs leading-relaxed text-slate">
         {receipt.at}
         <br />
         {receipt.note}
       </p>
-      {deltaNote && <p className="mt-2 font-mono text-xs leading-relaxed text-amber">{deltaNote}</p>}
+      {deltaNote && <p className="mt-2 text-sm text-amber">{deltaNote}</p>}
       <div className="mt-3 flex flex-col gap-2 sm:flex-row">
         <button
           type="button"
           onClick={onCopy}
-          className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 border border-cyan font-mono text-xs text-cyan"
+          className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl border border-white/10 text-sm"
         >
           <Copy className="size-3" aria-hidden />
-          {copied ? "COPIED" : "COPY SQUADRON BLINK"}
+          {copied ? "Copied" : "Copy share link"}
         </button>
         <button
           type="button"
           onClick={() => downloadCard(receipt)}
-          className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 border border-line font-mono text-xs text-hud"
+          className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl border border-white/10 text-sm"
         >
           <Download className="size-3" aria-hidden />
-          SAVE PNG
+          Save image
         </button>
       </div>
       {!receipt.demo && (
@@ -66,10 +65,10 @@ export function BlackBoxReceipt({
           type="button"
           onClick={onRefresh}
           disabled={busy}
-          className="mt-2 inline-flex min-h-11 w-full items-center justify-center gap-2 border border-amber font-mono text-xs text-amber disabled:opacity-60"
+          className="mt-2 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-white/10 text-sm disabled:opacity-60"
         >
           <RefreshCw className="size-3" aria-hidden />
-          {busy ? "REFRESHING" : "REFRESH LIVE DELTA"}
+          {busy ? "Refreshing" : "Refresh saved amount"}
         </button>
       )}
       {receipt.solscan && (
@@ -77,9 +76,9 @@ export function BlackBoxReceipt({
           href={receipt.solscan}
           target="_blank"
           rel="noreferrer"
-          className="mt-2 inline-flex min-h-11 w-full items-center justify-center border border-cyan font-mono text-xs text-cyan"
+          className="mt-2 inline-flex min-h-11 w-full items-center justify-center rounded-xl border border-white/10 text-sm"
         >
-          VIEW ON SOLSCAN
+          View on Solscan
         </a>
       )}
       <Link
@@ -92,9 +91,9 @@ export function BlackBoxReceipt({
           score: receipt.score,
           mint: receipt.mint,
         }}
-        className="mt-2 inline-flex min-h-11 w-full items-center justify-center border border-line font-mono text-xs text-hud"
+        className="mt-2 inline-flex min-h-11 w-full items-center justify-center rounded-xl bg-white/5 text-sm"
       >
-        OPEN SQUADRON PAGE
+        Open share page
       </Link>
     </Bezel>
   );

@@ -137,16 +137,16 @@ function WalletPicker({ onClose }: { onClose: () => void }) {
       onMouseDown={onClose}
     >
       <div
-        className="bezel w-full max-w-sm bg-panel p-4"
+        className="card w-full max-w-sm p-4"
         role="dialog"
         aria-modal="true"
         aria-label="Connect a wallet"
         onMouseDown={(event) => event.stopPropagation()}
       >
         <div className="mb-3 flex items-center justify-between gap-3">
-          <p className="font-mono text-xs tracking-widest text-cyan">CONNECT WALLET</p>
-          <button type="button" onClick={onClose} className="font-mono text-xs text-slate">
-            CLOSE
+          <p className="text-base font-semibold">Connect a wallet</p>
+          <button type="button" onClick={onClose} className="text-sm text-slate">
+            Close
           </button>
         </div>
         <div className="flex flex-col gap-2">
@@ -154,7 +154,7 @@ function WalletPicker({ onClose }: { onClose: () => void }) {
             <button
               key={wallet.adapter.name}
               type="button"
-              className="flex min-h-11 items-center justify-between gap-3 border border-line bg-elevated px-3 font-mono text-xs text-hud"
+              className="flex min-h-11 items-center justify-between gap-3 rounded-xl bg-[#191C22] px-3 text-sm"
               onClick={() => {
                 setError(null);
                 setOpening(wallet.adapter.name);
@@ -171,10 +171,10 @@ function WalletPicker({ onClose }: { onClose: () => void }) {
               <span>{wallet.adapter.name}</span>
               <span className="text-emerald">
                 {opening === wallet.adapter.name
-                  ? "OPENING"
+                  ? "Opening"
                   : wallet.readyState === WalletReadyState.Installed
-                    ? "DETECTED"
-                    : "OPEN APP"}
+                    ? "Detected"
+                    : "Open app"}
               </span>
             </button>
           ))}
@@ -184,16 +184,16 @@ function WalletPicker({ onClose }: { onClose: () => void }) {
               href={wallet.adapter.url}
               target="_blank"
               rel="noreferrer"
-              className="flex min-h-11 items-center justify-between gap-3 border border-line px-3 font-mono text-xs text-slate"
+              className="flex min-h-11 items-center justify-between gap-3 rounded-xl px-3 text-sm text-slate"
             >
               <span>{wallet.adapter.name}</span>
-              <span>INSTALL</span>
+              <span>Install</span>
             </a>
           ))}
         </div>
-        {error ? <p className="mt-3 font-mono text-[11px] leading-relaxed text-amber">{error}</p> : null}
-        <p className="mt-3 font-mono text-[11px] leading-relaxed text-slate">
-          Desktop opens the browser extension. A phone opens the Phantom or Solflare app on this site.
+        {error ? <p className="mt-3 text-sm leading-relaxed text-amber">{error}</p> : null}
+        <p className="mt-3 text-xs leading-relaxed text-slate">
+          On a computer this opens the browser extension. On a phone it opens Phantom or Solflare.
         </p>
       </div>
     </div>

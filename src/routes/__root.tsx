@@ -24,7 +24,7 @@ export const Route = createRootRoute({
       { name: "twitter:title", content: APP_NAME },
       { name: "twitter:description", content: APP_DESCRIPTION },
       { name: "twitter:image", content: `${APP_URL}/og.png` },
-      { name: "theme-color", content: "#05070A" },
+      { name: "theme-color", content: "#090A0C" },
     ],
     links: [
       { rel: "icon", type: "image/svg+xml", href: "/favicon.svg" },
@@ -34,7 +34,7 @@ export const Route = createRootRoute({
       { rel: "preconnect", href: "https://fonts.gstatic.com", crossOrigin: "anonymous" },
       {
         rel: "stylesheet",
-        href: "https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap",
+        href: "https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap",
       },
     ],
   }),

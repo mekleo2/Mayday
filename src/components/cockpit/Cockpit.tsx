@@ -4,7 +4,7 @@ import { AutoPilotCard } from "@/components/cockpit/AutoPilotCard";
 import { CockpitHeader } from "@/components/cockpit/CockpitHeader";
 import { EjectorSwitch } from "@/components/cockpit/EjectorSwitch";
 import { b64ToBytes, bytesToB64, money, wait } from "@/components/cockpit/format";
-import { PilotFlightRecord } from "@/components/cockpit/PilotFlightRecord";
+import { PilotFlightRecord, ScanMark } from "@/components/cockpit/PilotFlightRecord";
 import { RiskRadar } from "@/components/cockpit/RiskRadar";
 import { ThreatBrief } from "@/components/cockpit/ThreatBrief";
 import type { SeatWallet } from "@/components/wallet/seat-wallet";
@@ -17,6 +17,7 @@ import { previewFlightRecord, scoreHolding } from "@/lib/seat/risk-engine";
 import { readSquadron, recordEject } from "@/lib/seat/squadron";
 import { recordSquadron, reviseSquadronSaved, squadronTotals } from "@/lib/seat/squadron.functions";
 import { runTriage } from "@/lib/seat/triage.functions";
+import { delegationBlockReason } from "@/lib/seat/delegate-policy";
 import { deterministicTriage, toRequest } from "@/lib/seat/triage";
 import type { AutoPilotStatus } from "@/lib/seat/autopilot.types";
 import type { EjectPlan, FlightRecord, Holding, Receipt, TriageResult } from "@/lib/seat/types";
@@ -45,12 +46,16 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
   const [triage, setTriage] = useState<TriageResult | null>(null);
   const [triageBusy, setTriageBusy] = useState(false);
   const [walletNote, setWalletNote] = useState(
-    "No wallet connected. Pick Demo Wallet for the archived tape, or connect Phantom, Solflare, Backpack, or Seeker.",
+    "Connect a wallet, or try the demo. Nothing moves until you sign.",
   );
   const [remote, setRemote] = useState({ count: 0, usd: 0 });
   const [local, setLocal] = useState({ count: 0, usd: 0 });
   const [copied, setCopied] = useState(false);
-  const [openCite, setOpenCite] = useState(true);
+  const [openCite, setOpenCite] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [armAllTick, setArmAllTick] = useState(0);
+  const [guardMeta, setGuardMeta] = useState<{ executor: string | null; ready: boolean }>({ executor: null, ready: false });
+  const onGuardMeta = useCallback((meta: { executor: string | null; ready: boolean }) => setGuardMeta(meta), []);
   const [clock, setClock] = useState("--:--:--");
   const [liveHoldings, setLiveHoldings] = useState<Holding[] | null>(null);
   const [flight, setFlight] = useState<FlightRecord>(() => previewFlightRecord());
@@ -365,24 +370,34 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
 
   const slipLabel =
     phase === "arming"
-      ? "REQUESTING JUPITER ORDER"
+      ? "Asking Jupiter for a price"
       : phase === "slip1"
-        ? "TRYING 100 BPS"
+        ? "Trying a tight price"
         : phase === "slip3"
-          ? "ESCALATING TO 300 BPS"
+          ? "Widening the price"
           : phase === "slip5"
-            ? "DEAD MAN'S SWITCH 500 BPS"
+            ? "Last attempt before stopping"
             : phase === "signing"
-              ? "AWAITING YOUR SIGNATURE"
+              ? "Waiting for your signature"
               : phase === "done"
-                ? "ROUTE LANDED"
-                : "STANDBY";
+                ? "Swap sent"
+                : "";
 
   const squadronUsd = remote.usd + local.usd;
   const ejecting = phase !== "idle" && phase !== "done";
+  const protectable = holdings.filter((row) => !delegationBlockReason(row.mint)).length;
+  const protectedCount = holdings.filter(
+    (row) => armRoster[row.mint] === "ARMED" || armRoster[row.mint] === "EXECUTING",
+  ).length;
+  const statusLine =
+    selected.verdict === "EJECT_NOW"
+      ? "Liquidity looks stressed. Exit now, or turn on Auto-Protect so Mayday can leave if it gets worse."
+      : selected.verdict === "WATCH"
+        ? "This token needs a closer look. Turn on Auto-Protect to exit automatically if a rug starts."
+        : "Healthy liquidity. Turn on Auto-Protect to exit automatically if a rug starts.";
 
   return (
-    <main className="mx-auto min-h-screen max-w-6xl px-4 py-4 sm:px-6 sm:py-6">
+    <main className="mx-auto min-h-screen max-w-[1120px] px-4 py-6 sm:px-6 sm:py-8">
       <CockpitHeader
         clock={clock}
         replay={replay}
@@ -396,27 +411,54 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
       />
 
       {replay && selected.verdict === "EJECT_NOW" && (
-        <p className="mb-4 border border-red bg-red px-3 py-2 font-mono text-xs tracking-wide text-void">
-          STRUCTURAL FAILURE · ${selected.symbol} · SCORE {selected.score} · TRIPWIRE {flight.threshold}
+        <p className="mb-4 rounded-2xl bg-red/15 px-4 py-3 text-sm text-red">
+          Replay is showing a historical rug on ${selected.symbol}. Score {selected.score}. Auto-exit line {flight.threshold}.
         </p>
       )}
 
-      <p className="mb-4 font-mono text-xs leading-relaxed text-slate">{walletNote}</p>
-
-      <section className="mb-4 grid min-w-0 gap-3 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,0.8fr)]">
-        <PilotFlightRecord flight={flight} />
-        <div className="bezel min-w-0 p-4">
-          <span className="tick tick-tr" aria-hidden />
-          <span className="tick tick-bl" aria-hidden />
-          <h2 className="font-mono text-xs tracking-widest text-slate">SQUADRON SAVED</h2>
-          <p className="mt-2 font-mono text-3xl text-emerald">{money(squadronUsd)}</p>
-          <p className="mt-1 font-mono text-xs leading-relaxed text-slate">
-            {remote.count} confirmed across devices · {local.count} demo on this device
-          </p>
+      <section className="card mb-4 p-4 sm:p-5">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex items-center gap-3">
+            <ScanMark />
+            <div>
+              <p className="text-sm font-medium">
+                {protectedCount > 0 ? "24/7 Auto-Protect active" : scanning ? "Scanning wallet" : "Scanning live"}
+              </p>
+              <p className="font-mono text-sm tabular-nums text-slate">
+                {protectedCount} of {protectable} tokens protected
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setArmAllTick((n) => n + 1)}
+            disabled={ejecting || protectable === 0}
+            className="min-h-11 rounded-xl bg-white px-4 text-sm font-semibold text-[#090A0C] disabled:opacity-50"
+          >
+            Protect all (1 signature)
+          </button>
         </div>
+        <div className="mt-4 grid gap-3 border-t border-white/10 pt-4 sm:grid-cols-3">
+          <div>
+            <p className="text-xs text-slate">Community saved</p>
+            <p className="font-mono text-2xl tabular-nums text-emerald">{money(squadronUsd)}</p>
+          </div>
+          <div>
+            <p className="text-xs text-slate">Your risk threshold</p>
+            <p className="font-mono text-2xl tabular-nums">Auto-exit at {flight.threshold}/100</p>
+          </div>
+          <div className="flex items-end">
+            <button type="button" onClick={() => setProfileOpen((v) => !v)} className="text-sm text-slate">
+              Your trading profile {profileOpen ? "▴" : "▾"}
+            </button>
+          </div>
+        </div>
+        {profileOpen && <PilotFlightRecord flight={flight} />}
       </section>
 
-      <section className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)]">
+      {walletNote && <p className="mb-4 text-sm text-slate">{walletNote}</p>}
+
+      <section className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)]">
         <RiskRadar
           holdings={holdings}
           selectedId={selected.id}
@@ -425,40 +467,21 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
           onSelect={setSelectedId}
           onToggleArm={(mint) => setArmPicks((prev) => ({ ...prev, [mint]: !prev[mint] }))}
         />
-        <div className="flex min-w-0 flex-col gap-4">
-          <ThreatBrief
-            holding={selected}
-            open={openCite}
-            busy={triageBusy}
-            triage={triage}
-            onToggle={() => setOpenCite((v) => !v)}
-            onGround={ground}
-          />
-          <AutoPilotCard
-            holding={selected}
-            holdings={holdings}
-            pad={suggested}
-            threshold={flight.threshold}
-            wallet={seat.publicKey}
-            demo={!realWallet}
-            usdcSafe={usdcSafe}
-            rwa={rwa}
-            rwaLive={rwaLive}
-            disabled={ejecting}
-            signVersioned={seat.signVersioned}
-            pickedMints={Object.keys(armPicks).filter((mint) => armPicks[mint])}
-            onRoster={onArmRoster}
-            onRescue={(next) => {
-              showReceipt(next, next.demo);
-              if (!next.demo) squadronTotals().then(setRemote).catch(() => undefined);
-              setWalletNote(
-                next.demo
-                  ? "Auto-Pilot drill complete. No transaction was broadcast."
-                  : next.solscan ?? "Auto-Pilot rescue submitted.",
-              );
-            }}
-            onNote={setWalletNote}
-          />
+        <div className="card min-w-0 p-4 sm:p-5">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h2 className="text-xl font-semibold">${selected.symbol}</h2>
+              <p className="text-sm text-slate">{selected.name}</p>
+            </div>
+            <p
+              className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-medium ${
+                selected.verdict === "EJECT_NOW" ? "bg-red/15 text-red" : selected.verdict === "WATCH" ? "bg-amber/15 text-amber" : "bg-emerald/15 text-emerald"
+              }`}
+            >
+              Score {selected.score} · {selected.verdict === "EJECT_NOW" ? "High risk" : selected.verdict === "WATCH" ? "Watch" : "Safe"}
+            </p>
+          </div>
+          <p className="mt-3 text-sm leading-relaxed text-slate">{statusLine}</p>
           <EjectorSwitch
             suggested={suggested}
             usdcSafe={usdcSafe}
@@ -477,20 +500,57 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
             onFlip={() => setCoverOpen(true)}
             onPull={eject}
           />
+          <AutoPilotCard
+            holding={selected}
+            holdings={holdings}
+            pad={suggested}
+            threshold={flight.threshold}
+            wallet={seat.publicKey}
+            demo={!realWallet}
+            usdcSafe={usdcSafe}
+            rwa={rwa}
+            rwaLive={rwaLive}
+            disabled={ejecting}
+            signVersioned={seat.signVersioned}
+            pickedMints={Object.keys(armPicks).filter((mint) => armPicks[mint])}
+            onRoster={onArmRoster}
+            armAllTick={armAllTick}
+            onMeta={onGuardMeta}
+            onRescue={(next) => {
+              showReceipt(next, next.demo);
+              if (!next.demo) squadronTotals().then(setRemote).catch(() => undefined);
+              setWalletNote(
+                next.demo ? "3AM test finished. Nothing was broadcast." : next.solscan ?? "Auto-Protect rescue submitted.",
+              );
+            }}
+            onNote={setWalletNote}
+          />
+          <ThreatBrief
+            holding={selected}
+            open={openCite}
+            busy={triageBusy}
+            triage={triage}
+            executor={guardMeta.executor}
+            ready={guardMeta.ready}
+            onToggle={() => setOpenCite((v) => !v)}
+            onGround={ground}
+          />
           {receipt && (
-            <BlackBoxReceipt
-              receipt={receipt}
-              copied={copied}
-              busy={deltaBusy}
-              deltaNote={deltaNote}
-              onCopy={copyLink}
-              onRefresh={refreshDelta}
-            />
+            <div className="mt-5">
+              <BlackBoxReceipt
+                receipt={receipt}
+                copied={copied}
+                busy={deltaBusy}
+                deltaNote={deltaNote}
+                onCopy={copyLink}
+                onRefresh={refreshDelta}
+              />
+            </div>
           )}
         </div>
       </section>
-      <p className="mt-6 font-mono text-xs text-slate">
-        Non-custodial · scoped SPL delegate · Jupiter Swap V2 · revoke anytime
+      <p className="mt-8 text-center text-xs text-slate">
+        Non-custodial · Tokens stay in your wallet · Powered by Jupiter & Solana · Revoke anytime
       </p>
     </main>
   );

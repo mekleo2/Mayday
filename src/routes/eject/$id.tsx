@@ -49,41 +49,32 @@ function EjectPage() {
 
   return (
     <main className="mx-auto flex min-h-screen max-w-lg flex-col justify-center px-4 py-8">
-      <p className="font-mono text-xs tracking-widest text-cyan">SQUADRON EJECT · BLINK FALLBACK</p>
-      <h1 className="mt-2 text-3xl font-semibold">Pull the ripcord on ${search.token}</h1>
+      <p className="text-sm text-slate">Shared rescue</p>
+      <h1 className="mt-2 text-3xl font-semibold">Exit ${search.token}</h1>
       <p className="mt-3 text-sm leading-relaxed text-slate">
-        Structural score {search.score}. Same link works in chat when an unfurler drops the action card.
-        This page never holds a key.
+        Score {search.score}. This page never holds a key. A funded wallet still signs the swap in Mayday.
       </p>
-      <article className="bezel mt-6 p-4">
-        <span className="tick tick-tr" aria-hidden />
-        <span className="tick tick-bl" aria-hidden />
-        <div className="hazard mb-3 h-2" />
-        <p className="font-mono text-xs text-slate">LANDING PAD</p>
+      <article className="card mt-6 p-5">
+        <p className="text-sm text-slate">Exit into</p>
         <p className="text-xl font-semibold text-emerald">{pad.ticker}</p>
-        <p className="font-mono text-xs text-slate">
-          {pad.name} · {pad.standard}
-        </p>
-        <p className="mt-2 overflow-x-auto font-mono text-xs whitespace-nowrap text-cyan">{pad.mint}</p>
-        <p className="mt-4 font-mono text-2xl text-emerald">{money(search.saved)} saved vs holding</p>
+        <p className="text-sm text-slate">{pad.name}</p>
+        <p className="mt-4 font-mono text-2xl tabular-nums text-emerald">{money(search.saved)} saved vs holding</p>
         <button
           type="button"
           onClick={pull}
           disabled={joined}
-          className="pull mt-4 min-h-14 w-full border border-red font-semibold tracking-widest disabled:opacity-60"
+          className="mt-4 min-h-12 w-full rounded-xl bg-white font-semibold text-[#090A0C] disabled:opacity-60"
         >
-          {joined ? "RIPCORD PULLED" : "PULL MAYDAY"}
+          {joined ? "Saved" : "Count this rescue"}
         </button>
-        <p className="mt-3 font-mono text-xs leading-relaxed text-slate">
-          {remote.count} confirmed across devices · {money(remote.usd)}. Demo tape on this device · {local.count} ·{" "}
-          {money(local.usd)}. This button only logs the demo ripcord here. A funded wallet still signs Jupiter in the
-          cockpit.
+        <p className="mt-3 text-sm leading-relaxed text-slate">
+          {money(remote.usd)} saved across devices. {money(local.usd)} on this device. This button only records the demo total here.
         </p>
         <Link
           to="/"
-          className="mt-3 inline-flex min-h-11 w-full items-center justify-center border border-line font-mono text-xs text-hud"
+          className="mt-3 inline-flex min-h-11 w-full items-center justify-center rounded-xl border border-white/10 text-sm"
         >
-          RETURN TO COCKPIT
+          Back to Mayday
         </Link>
       </article>
     </main>
