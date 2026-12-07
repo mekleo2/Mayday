@@ -1,9 +1,8 @@
 import "@/lib/buffer-polyfill";
-import { useEffect, useMemo, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { WalletReadyState } from "@solana/wallet-adapter-base";
 import { ConnectionProvider, WalletProvider, useWallet } from "@solana/wallet-adapter-react";
-import { WalletModalProvider, useWalletModal } from "@solana/wallet-adapter-react-ui";
 import { PhantomWalletAdapter, SolflareWalletAdapter } from "@solana/wallet-adapter-wallets";
-import "@solana/wallet-adapter-react-ui/styles.css";
 import type { VersionedTransaction } from "@solana/web3.js";
 import { DEMO_WALLET } from "@/lib/seat/constants";
 import type { SeatWallet, SignedPayload } from "@/components/wallet/seat-wallet";
@@ -24,26 +23,18 @@ export function SolanaStack({ demo, setDemo, pendingOpen, clearPending, children
   return (
     <ConnectionProvider endpoint={endpoint}>
       <WalletProvider wallets={wallets} autoConnect={false}>
-        <WalletModalProvider>
-          <Bridge demo={demo} setDemo={setDemo} pendingOpen={pendingOpen} clearPending={clearPending}>
-            {children}
-          </Bridge>
-        </WalletModalProvider>
+        <Bridge demo={demo} setDemo={setDemo} pendingOpen={pendingOpen} clearPending={clearPending}>
+          {children}
+        </Bridge>
       </WalletProvider>
     </ConnectionProvider>
   );
 }
 
-function Bridge({
-  demo,
-  setDemo,
-  pendingOpen,
-  clearPending,
-  children,
-}: StackProps) {
+function Bridge({ demo, setDemo, pendingOpen, clearPending, children }: StackProps) {
   const wallet = useWallet();
-  const modal = useWalletModal();
   const publicKey = wallet.publicKey?.toBase58() ?? null;
+  const [picker, setPicker] = useState(false);
 
   useEffect(() => {
     const flag = globalThis as { __ejectorSeekerRegistered?: boolean };
@@ -76,10 +67,10 @@ function Bridge({
   useEffect(() => {
     if (pendingOpen) {
       setDemo(false);
-      modal.setVisible(true);
+      setPicker(true);
       clearPending();
     }
-  }, [pendingOpen, modal, setDemo, clearPending]);
+  }, [pendingOpen, setDemo, clearPending]);
 
   const seat: SeatWallet = {
     ready: true,
@@ -88,7 +79,7 @@ function Bridge({
     connecting: wallet.connecting,
     openWallet: () => {
       setDemo(false);
-      modal.setVisible(true);
+      setPicker(true);
     },
     useDemo: () => {
       void wallet.disconnect().catch(() => undefined);
@@ -105,5 +96,97 @@ function Bridge({
     },
   };
 
-  return children(seat);
+  return (
+    <>
+      {children(seat)}
+      {picker ? <WalletPicker onClose={() => setPicker(false)} /> : null}
+    </>
+  );
+}
+
+function WalletPicker({ onClose }: { onClose: () => void }) {
+  const { wallets, select } = useWallet();
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  const ranked = [...wallets].sort((a, b) => rank(a.readyState) - rank(b.readyState));
+  const seen = new Set<string>();
+  const unique = ranked.filter((wallet) => {
+    if (seen.has(wallet.adapter.name)) return false;
+    seen.add(wallet.adapter.name);
+    return true;
+  });
+  const ready = unique.filter(
+    (wallet) =>
+      wallet.readyState === WalletReadyState.Installed || wallet.readyState === WalletReadyState.Loadable,
+  );
+  const install = unique.filter((wallet) => !ready.includes(wallet));
+
+  return (
+    <div
+      className="fixed inset-0 z-[80] flex items-end justify-center bg-black/70 p-4 sm:items-center"
+      role="presentation"
+      onMouseDown={onClose}
+    >
+      <div
+        className="bezel w-full max-w-sm bg-panel p-4"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Connect a wallet"
+        onMouseDown={(event) => event.stopPropagation()}
+      >
+        <div className="mb-3 flex items-center justify-between gap-3">
+          <p className="font-mono text-xs tracking-widest text-cyan">CONNECT WALLET</p>
+          <button type="button" onClick={onClose} className="font-mono text-xs text-slate">
+            CLOSE
+          </button>
+        </div>
+        <div className="flex flex-col gap-2">
+          {ready.map((wallet) => (
+            <button
+              key={wallet.adapter.name}
+              type="button"
+              className="flex min-h-11 items-center justify-between gap-3 border border-line bg-elevated px-3 font-mono text-xs text-hud"
+              onClick={() => {
+                select(wallet.adapter.name);
+                onClose();
+              }}
+            >
+              <span>{wallet.adapter.name}</span>
+              <span className="text-emerald">
+                {wallet.readyState === WalletReadyState.Installed ? "DETECTED" : "OPEN APP"}
+              </span>
+            </button>
+          ))}
+          {install.map((wallet) => (
+            <a
+              key={wallet.adapter.name}
+              href={wallet.adapter.url}
+              target="_blank"
+              rel="noreferrer"
+              className="flex min-h-11 items-center justify-between gap-3 border border-line px-3 font-mono text-xs text-slate"
+            >
+              <span>{wallet.adapter.name}</span>
+              <span>INSTALL</span>
+            </a>
+          ))}
+        </div>
+        <p className="mt-3 font-mono text-[11px] leading-relaxed text-slate">
+          Desktop opens the browser extension. A phone opens the Phantom or Solflare app on this site.
+        </p>
+      </div>
+    </div>
+  );
+}
+
+function rank(state: WalletReadyState) {
+  if (state === WalletReadyState.Installed) return 0;
+  if (state === WalletReadyState.Loadable) return 1;
+  return 2;
 }
