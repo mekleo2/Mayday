@@ -1,7 +1,7 @@
 import type { Pad } from "@/lib/seat/constants";
 import type { Receipt, Verdict } from "@/lib/seat/types";
 
-export type AutoPilotStatus = "ARMED" | "EXECUTING" | "EXECUTED" | "DISARMED";
+export type AutoPilotStatus = "ARMED" | "EXECUTING" | "EXECUTED" | "DISARMED" | "POOL_GONE" | "RETRY_EXHAUSTED";
 
 export type AutoPilotView = {
   id: string;
@@ -19,6 +19,8 @@ export type AutoPilotView = {
   solscan: string | null;
   demo: boolean;
   note: string | null;
+  drawdownBandPct: number | null;
+  triggerReason: string | null;
 };
 
 export type AutoPilotBoard = {

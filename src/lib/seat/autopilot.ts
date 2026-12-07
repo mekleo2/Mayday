@@ -30,11 +30,11 @@ import {
   TOKEN_PROGRAM_ID_STR,
   delegationBlockReason,
 } from "@/lib/seat/delegate-policy";
-import { isArchivedMint, overlayRug } from "@/lib/seat/holdings";
+import { isArchivedMint } from "@/lib/seat/holdings";
+import { quoteExitTape, type ExitQuote } from "@/lib/seat/jupiter";
+import { decideTape, drawdownBandPct, emptyTape, triggerLabel, type TapeFields, type TapeReason } from "@/lib/seat/tape";
 import { scoreHolding } from "@/lib/seat/risk-engine";
 import { recordConfirmedRescue } from "@/lib/seat/squadron.functions";
-import { groundTriage } from "@/lib/seat/triage.functions";
-import { deterministicTriage, toRequest } from "@/lib/seat/triage";
 import { rpcUrl } from "@/lib/seat/token-balance";
 import type { Holding, Receipt } from "@/lib/seat/types";
 import type { AutoPilotBoard, AutoPilotStatus, AutoPilotTrigger, AutoPilotView } from "@/lib/seat/autopilot.types";
@@ -64,7 +64,7 @@ type GuardRow = {
   demo: boolean;
   drillNonce: string;
   approveSignature: string | null;
-};
+} & TapeFields;
 
 type JupAccount = { pubkey?: string; publicKey?: string; pubKey?: string; isSigner?: boolean; isWritable?: boolean };
 type JupIx = { programId?: string; accounts?: JupAccount[]; data?: string };
@@ -238,8 +238,25 @@ function toView(row: GuardRow): AutoPilotView {
     solscan: row.solscan,
     demo: row.demo,
     note: row.note,
+    drawdownBandPct: row.drawdownBandPct,
+    triggerReason: row.triggerReason,
   };
 }
+
+function numOrNull(value: unknown) {
+  if (value == null || value === "") return null;
+  const next = Number(value);
+  return Number.isFinite(next) ? next : null;
+}
+
+function isoOrNull(value: unknown) {
+  if (value == null || value === "") return null;
+  if (value instanceof Date) return value.toISOString();
+  const parsed = Date.parse(String(value));
+  return Number.isFinite(parsed) ? new Date(parsed).toISOString() : null;
+}
+
+const LIVE_STATUS = new Set<AutoPilotStatus>(["ARMED", "EXECUTED", "EXECUTING", "DISARMED", "POOL_GONE", "RETRY_EXHAUSTED"]);
 
 function mapRow(row: Record<string, unknown>): GuardRow {
   const pad = String(row.parachute_pad ?? "USDC");
@@ -254,7 +271,7 @@ function mapRow(row: Record<string, unknown>): GuardRow {
     userInputAta: String(row.user_input_ata ?? ""),
     approvedRawAmount: String(row.approved_raw_amount ?? "0"),
     parachutePad: isPad(pad) ? pad : "USDC",
-    status: status === "ARMED" || status === "EXECUTED" || status === "EXECUTING" ? status : "DISARMED",
+    status: LIVE_STATUS.has(status as AutoPilotStatus) ? (status as AutoPilotStatus) : "DISARMED",
     armedAt: asIso(row.armed_at),
     usdValue: Number(row.usd_value ?? 0) || 0,
     threshold: Number(row.threshold ?? 55) || 55,
@@ -265,6 +282,18 @@ function mapRow(row: Record<string, unknown>): GuardRow {
     demo: row.demo === true || row.demo === "t" || row.demo === "true",
     drillNonce: String(row.drill_nonce ?? ""),
     approveSignature: row.approve_signature ? String(row.approve_signature) : null,
+    poolAddress: row.pool_address ? String(row.pool_address) : null,
+    armExitUsd: numOrNull(row.arm_exit_usd),
+    highExitUsd: numOrNull(row.high_exit_usd),
+    pendingHighExitUsd: numOrNull(row.pending_high_exit_usd),
+    prevExitUsd: numOrNull(row.prev_exit_usd),
+    armLiquidityUsd: numOrNull(row.arm_liquidity_usd),
+    prevLiquidityUsd: numOrNull(row.prev_liquidity_usd),
+    drawdownBandPct: numOrNull(row.drawdown_band_pct),
+    dipBreachedAt: isoOrNull(row.dip_breached_at),
+    badQuoteStreak: Number(row.bad_quote_streak ?? 0) || 0,
+    retryCount: Number(row.retry_count ?? 0) || 0,
+    triggerReason: isTapeReason(row.trigger_reason) ? row.trigger_reason : null,
   };
 }
 
@@ -299,12 +328,18 @@ async function upsert(row: GuardRow) {
         insert into autopilot_guards (
           id, wallet_address, mint, symbol, decimals, token_program_id, user_input_ata,
           approved_raw_amount, parachute_pad, status, armed_at, usd_value, threshold,
-          holding_json, signature, solscan, note, demo, drill_nonce, approve_signature
+          holding_json, signature, solscan, note, demo, drill_nonce, approve_signature,
+          pool_address, arm_exit_usd, high_exit_usd, pending_high_exit_usd, prev_exit_usd,
+          arm_liquidity_usd, prev_liquidity_usd, drawdown_band_pct, dip_breached_at,
+          bad_quote_streak, retry_count, trigger_reason
         ) values (
           ${row.id}, ${row.walletAddress}, ${row.mint}, ${row.symbol}, ${row.decimals},
           ${row.tokenProgramId}, ${row.userInputAta}, ${row.approvedRawAmount}, ${row.parachutePad},
           ${row.status}, ${row.armedAt}, ${row.usdValue}, ${row.threshold}, ${row.holdingJson},
-          ${row.signature}, ${row.solscan}, ${row.note}, ${row.demo}, ${row.drillNonce}, ${row.approveSignature}
+          ${row.signature}, ${row.solscan}, ${row.note}, ${row.demo}, ${row.drillNonce}, ${row.approveSignature},
+          ${row.poolAddress}, ${row.armExitUsd}, ${row.highExitUsd}, ${row.pendingHighExitUsd}, ${row.prevExitUsd},
+          ${row.armLiquidityUsd}, ${row.prevLiquidityUsd}, ${row.drawdownBandPct}, ${row.dipBreachedAt},
+          ${row.badQuoteStreak}, ${row.retryCount}, ${row.triggerReason}
         )
         on conflict (id) do update set
           symbol = excluded.symbol,
@@ -323,7 +358,19 @@ async function upsert(row: GuardRow) {
           note = excluded.note,
           demo = excluded.demo,
           drill_nonce = excluded.drill_nonce,
-          approve_signature = excluded.approve_signature
+          approve_signature = excluded.approve_signature,
+          pool_address = excluded.pool_address,
+          arm_exit_usd = excluded.arm_exit_usd,
+          high_exit_usd = excluded.high_exit_usd,
+          pending_high_exit_usd = excluded.pending_high_exit_usd,
+          prev_exit_usd = excluded.prev_exit_usd,
+          arm_liquidity_usd = excluded.arm_liquidity_usd,
+          prev_liquidity_usd = excluded.prev_liquidity_usd,
+          drawdown_band_pct = excluded.drawdown_band_pct,
+          dip_breached_at = excluded.dip_breached_at,
+          bad_quote_streak = excluded.bad_quote_streak,
+          retry_count = excluded.retry_count,
+          trigger_reason = excluded.trigger_reason
       `;
       return true;
     },
@@ -400,6 +447,18 @@ export async function countArmedGuards() {
   return (await listArmed()).length;
 }
 
+function isTapeReason(value: unknown): value is TapeReason {
+  return (
+    value === "TRAILING_STOP" ||
+    value === "LIQUIDITY_CLIFF" ||
+    value === "FAST_DUMP" ||
+    value === "SCORE_BLEED" ||
+    value === "POOL_GONE" ||
+    value === "RETRY_EXHAUSTED" ||
+    value === "DRILL_3AM"
+  );
+}
+
 function finite(value: unknown, fallback: number) {
   const next = Number(value);
   return Number.isFinite(next) ? next : fallback;
@@ -454,7 +513,7 @@ async function liveHolding(row: GuardRow): Promise<Holding | null> {
   if (!process.env.COINGECKO_API_KEY?.trim() || isArchivedMint(row.mint) || row.demo) return null;
   try {
     const pools = await fetchPools(row.mint);
-    const pool = pools[0];
+    const pool = row.poolAddress ? pools.find((item) => item.address === row.poolAddress) : pools[0];
     if (!pool) return null;
     const [closes, info, markets] = await Promise.all([
       fetchOhlcvCloses(pool.address).catch(() => [] as number[]),
@@ -542,6 +601,7 @@ async function fetchBuild(input: {
   taker: string;
   destinationTokenAccount: string;
   apiKey: string;
+  slippageBps: number;
 }) {
   const url = new URL(BUILD_URL);
   url.searchParams.set("inputMint", input.inputMint);
@@ -549,7 +609,7 @@ async function fetchBuild(input: {
   url.searchParams.set("amount", input.amount);
   url.searchParams.set("taker", input.taker);
   url.searchParams.set("destinationTokenAccount", input.destinationTokenAccount);
-  url.searchParams.set("slippageBps", "300");
+  url.searchParams.set("slippageBps", String(input.slippageBps));
   const res = await fetch(url, {
     headers: { "x-api-key": input.apiKey, accept: "application/json" },
     signal: AbortSignal.timeout(12000),
@@ -563,7 +623,7 @@ async function fetchBuild(input: {
   return body;
 }
 
-async function broadcastDelegatedSwap(row: GuardRow) {
+async function broadcastDelegatedSwap(row: GuardRow, slippageBps: number) {
   const loaded = loadExecutor();
   const apiKey = process.env.JUPITER_API_KEY?.trim();
   if (!loaded || !apiKey) throw new Error("Executor or Jupiter is not configured.");
@@ -593,6 +653,7 @@ async function broadcastDelegatedSwap(row: GuardRow) {
     taker: loaded.publicKey,
     destinationTokenAccount: userOutputAta.toBase58(),
     apiKey,
+    slippageBps,
   });
   const instructions = [
     ComputeBudgetProgram.setComputeUnitLimit({ units: CU_LIMIT }),
@@ -649,13 +710,14 @@ async function broadcastDelegatedSwap(row: GuardRow) {
   return { signature, solscan: `https://solscan.io/tx/${signature}` };
 }
 
-function rescueReceipt(row: GuardRow, score: number, simulated: boolean, signature: string | null): Receipt {
-  const exitUsd = Math.max(0, Math.round(row.usdValue));
+function rescueReceipt(row: GuardRow, score: number, simulated: boolean, signature: string | null, reason: TapeReason): Receipt {
+  const exitUsd = Math.max(0, Math.round(row.armExitUsd ?? row.usdValue));
   const drop = simulated ? 0.68 : 0;
   const held = Math.round(exitUsd * (1 - drop));
   const saved = exitUsd - held;
   const stamp = Date.now();
   const symbol = row.symbol.replace(/[^A-Za-z0-9]/g, "").slice(0, 12) || "TOKEN";
+  const why = triggerLabel(reason, row.drawdownBandPct) ?? "Auto-Protect rescue";
   return {
     id: `apr-${symbol}-${stamp}`.slice(0, 80),
     symbol: row.symbol,
@@ -671,8 +733,8 @@ function rescueReceipt(row: GuardRow, score: number, simulated: boolean, signatu
     at: new Date().toISOString(),
     demo: simulated,
     note: simulated
-      ? `AUTO-PILOT RESCUE · 3am rug drill. Score ${score} into ${row.parachutePad}. No broadcast — demo wallet or executor/Jupiter keys are not set.`
-      : `AUTO-PILOT RESCUE · delegated ${row.symbol} into ${row.parachutePad} at 300 bps. One atomic executor transaction. Only the approved balance moved.`,
+      ? `${why} AUTO-PILOT RESCUE · 3am test for ${row.symbol} into ${row.parachutePad}. No broadcast.`
+      : `${why} AUTO-PILOT RESCUE · delegated ${row.symbol} into ${row.parachutePad}. Only the approved balance moved.`,
     inputPriceUsd: null,
     padPriceUsd: null,
     liveHeldUsd: null,
@@ -731,6 +793,134 @@ function isTransient(err: unknown) {
   );
 }
 
+async function tapeOf(row: GuardRow): Promise<TapeFields> {
+  return {
+    poolAddress: row.poolAddress,
+    armExitUsd: row.armExitUsd,
+    highExitUsd: row.highExitUsd,
+    pendingHighExitUsd: row.pendingHighExitUsd,
+    prevExitUsd: row.prevExitUsd,
+    armLiquidityUsd: row.armLiquidityUsd,
+    prevLiquidityUsd: row.prevLiquidityUsd,
+    drawdownBandPct: row.drawdownBandPct,
+    dipBreachedAt: row.dipBreachedAt,
+    badQuoteStreak: row.badQuoteStreak,
+    retryCount: row.retryCount,
+    triggerReason: row.triggerReason,
+  };
+}
+
+function mergeHolding(row: GuardRow, pool: { address: string; reserveUsd: number; buys5m: number; sells5m: number; buys1h: number; sells1h: number; priceChangeM5: number; volumeM5: number } | null) {
+  const base = holdingFrom(row);
+  if (!pool) return base;
+  return {
+    ...base,
+    pool: pool.address,
+    liquidityUsd: Math.round(pool.reserveUsd),
+    buys5m: pool.buys5m,
+    sells5m: pool.sells5m,
+    buys1h: pool.buys1h,
+    sells1h: pool.sells1h,
+    priceChange5m: pool.priceChangeM5,
+    volume5m: Math.round(pool.volumeM5),
+  };
+}
+
+async function landRescue(row: GuardRow, reason: TapeReason) {
+  const wounded = reason === "FAST_DUMP" || reason === "LIQUIDITY_CLIFF";
+  try {
+    return await broadcastDelegatedSwap(row, 300);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "";
+    if (wounded || /slippage|0x1771|6001|custom program error/i.test(message)) {
+      return await broadcastDelegatedSwap(row, 800);
+    }
+    throw err;
+  }
+}
+
+function held(row: GuardRow, score: number | null, verdict: AutoPilotTrigger["verdict"]): AutoPilotTrigger {
+  return { ok: true, action: "held", verdict, score, error: null, receipt: null, guard: toView(row) };
+}
+
+async function evaluateTape(row: GuardRow): Promise<AutoPilotTrigger> {
+  const apiKey = process.env.JUPITER_API_KEY?.trim();
+  let quote: ExitQuote = { status: "transient_error" };
+  let pools: Awaited<ReturnType<typeof fetchPools>> = [];
+  try {
+    [quote, pools] = await Promise.all([
+      quoteExitTape(row.mint, row.approvedRawAmount, apiKey),
+      fetchPools(row.mint).catch(() => []),
+    ]);
+  } catch {
+    quote = { status: "transient_error" };
+  }
+  const pool = row.poolAddress ? (pools.find((item) => item.address === row.poolAddress) ?? null) : (pools[0] ?? null);
+  const liquidity = pool && Number.isFinite(pool.reserveUsd) ? pool.reserveUsd : null;
+  const scored = scoreHolding(mergeHolding(row, pool), row.threshold);
+  const decision = decideTape(await tapeOf(row), {
+    quote,
+    liquidityUsd: liquidity,
+    scoreBreach: scored.verdict === "EJECT_NOW",
+    now: new Date().toISOString(),
+  });
+  const exitUsd = quote.status === "ok" ? quote.exitUsd.toFixed(4) : quote.status;
+  console.log(
+    `[autopilot] ${row.symbol} exit=${exitUsd} high=${decision.next.highExitUsd ?? row.highExitUsd ?? "na"} liq=${liquidity ?? "unknown"} fire=${decision.fire ?? "none"} streak=${decision.next.badQuoteStreak}`,
+  );
+  if (decision.skip) return held(row, scored.score, scored.verdict);
+  const noted = triggerLabel(decision.fire, decision.next.drawdownBandPct ?? row.drawdownBandPct);
+  if (!decision.fire) {
+    const saved = await patch(row.id, "ARMED", { ...decision.next, note: row.note }, ["ARMED"]);
+    return held(saved ?? { ...row, ...decision.next }, scored.score, scored.verdict);
+  }
+  if (decision.fire === "POOL_GONE") {
+    const saved = await patch(
+      row.id,
+      "POOL_GONE",
+      { ...decision.next, note: noted },
+      ["ARMED"],
+    );
+    const next = saved ?? { ...row, ...decision.next, status: "POOL_GONE" as const, note: noted };
+    return {
+      ok: true,
+      action: "held",
+      verdict: scored.verdict,
+      score: scored.score,
+      error: null,
+      receipt: rescueReceipt(next, scored.score, true, null, "POOL_GONE"),
+      guard: toView(next),
+    };
+  }
+  const claimed = await claimGuard(row.id);
+  if (!claimed) return held({ ...row, ...decision.next }, scored.score, "EJECT_NOW");
+  const armed = { ...claimed, ...decision.next, triggerReason: decision.fire };
+  const identity = executorIdentity();
+  const realPosition = !armed.demo && !isArchivedMint(armed.mint) && onCurve(armed.walletAddress);
+  const canBroadcast = realPosition && identity.broadcastReady;
+  try {
+    if (canBroadcast) {
+      const landed = await landRescue(armed, decision.fire);
+      const receipt = rescueReceipt(armed, scored.score, false, landed.signature, decision.fire);
+      const saved = await patch(armed.id, "EXECUTED", { ...decision.next, signature: landed.signature, solscan: landed.solscan, note: receipt.note, triggerReason: decision.fire }, ["EXECUTING"]);
+      await recordConfirmedRescue({ id: receipt.id, savedUsd: 0, signature: landed.signature });
+      return { ok: true, action: "executed", verdict: "EJECT_NOW", score: scored.score, error: null, receipt, guard: saved ? toView(saved) : null };
+    }
+    const receipt = rescueReceipt(armed, scored.score, true, null, decision.fire);
+    const saved = await patch(armed.id, "EXECUTED", { ...decision.next, note: receipt.note, triggerReason: decision.fire }, ["EXECUTING"]);
+    return { ok: true, action: "simulated", verdict: "EJECT_NOW", score: scored.score, error: null, receipt, guard: saved ? toView(saved) : null };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Auto-Pilot rescue failed.";
+    const retries = armed.retryCount + 1;
+    if (retries >= 3) {
+      const stopped = await patch(armed.id, "RETRY_EXHAUSTED", { ...decision.next, retryCount: retries, triggerReason: "RETRY_EXHAUSTED", note: message }, ["EXECUTING"]);
+      return { ok: false, action: "error", verdict: "EJECT_NOW", score: scored.score, error: message, receipt: null, guard: stopped ? toView(stopped) : null };
+    }
+    const released = await patch(armed.id, "ARMED", { ...decision.next, retryCount: retries, note: message }, ["EXECUTING"]);
+    return { ok: false, action: "error", verdict: "EJECT_NOW", score: scored.score, error: message, receipt: null, guard: released ? toView(released) : null };
+  }
+}
+
 async function evaluateGuard(
   row: GuardRow,
   simulate: boolean,
@@ -738,120 +928,40 @@ async function evaluateGuard(
   liveTriageOnly = false,
 ): Promise<AutoPilotTrigger> {
   const drill = simulate && !liveTriageOnly;
+  if (!drill && !row.demo && !isArchivedMint(row.mint)) return evaluateTape(row);
   const live = await liveHolding(row);
-  if (liveTriageOnly && !live) {
-    return {
-      ok: true,
-      action: "held",
-      verdict: null,
-      score: null,
-      error: null,
-      receipt: null,
-      guard: toView(row),
-    };
-  }
-  let holding = live ?? holdingFrom(row);
-  if (drill) holding = overlayRug([holding])[0] ?? holding;
+  if (liveTriageOnly && !live) return held(row, null, null);
+  const holding = live ?? holdingFrom(row);
   const scored = scoreHolding(holding, row.threshold);
-  const request = { ...toRequest(scored, row.threshold), wallet: row.walletAddress, usdcSafe: row.parachutePad === "USDC" };
-  const triage =
-    !drill && scored.verdict !== "HOLD" ? await groundTriage(request) : deterministicTriage(request);
-  const shouldEject = liveTriageOnly
-    ? triage.verdict === "EJECT_NOW"
-    : drill || scored.verdict === "EJECT_NOW" || triage.verdict === "EJECT_NOW";
-  if (!shouldEject) {
-    return {
-      ok: true,
-      action: "held",
-      verdict: triage.verdict,
-      score: scored.score,
-      error: null,
-      receipt: null,
-      guard: toView(row),
-    };
-  }
-  if (drill && !nonceOk) {
+  if (!drill) return held(row, scored.score, scored.verdict);
+  if (!nonceOk) {
     return {
       ok: false,
       action: "error",
-      verdict: triage.verdict,
+      verdict: scored.verdict,
       score: scored.score,
-      error: "Arm Auto-Pilot in this browser before the 3am drill.",
+      error: "Turn on Auto-Protect first to run a 3AM rescue test.",
       receipt: null,
       guard: toView(row),
     };
   }
-  const claimed = await claimGuard(row.id);
-  if (!claimed) {
-    return {
-      ok: true,
-      action: "held",
-      verdict: triage.verdict,
-      score: scored.score,
-      error: null,
-      receipt: null,
-      guard: toView(row),
-    };
-  }
-  const identity = executorIdentity();
-  const realPosition = !claimed.demo && !isArchivedMint(claimed.mint) && onCurve(claimed.walletAddress);
-  const canBroadcast = realPosition && identity.broadcastReady && (drill || Boolean(live));
-  try {
-    if (canBroadcast) {
-      const landed = await broadcastDelegatedSwap(claimed);
-      const receipt = rescueReceipt(claimed, scored.score, false, landed.signature);
-      const saved = await patch(claimed.id, "EXECUTED", {
-        signature: landed.signature,
-        solscan: landed.solscan,
-        note: receipt.note,
-      });
-      await recordConfirmedRescue({ id: receipt.id, savedUsd: 0, signature: landed.signature });
-      return {
-        ok: true,
-        action: "executed",
-        verdict: "EJECT_NOW",
-        score: scored.score,
-        error: null,
-        receipt,
-        guard: saved ? toView(saved) : null,
-      };
-    }
-    const receipt = rescueReceipt(claimed, scored.score, true, null);
-    const saved = await patch(claimed.id, "EXECUTED", { signature: null, solscan: null, note: receipt.note });
+  if (!row.demo) {
+    const preview = { ...row, triggerReason: "DRILL_3AM" as const };
     return {
       ok: true,
       action: "simulated",
       verdict: "EJECT_NOW",
       score: scored.score,
       error: null,
-      receipt,
-      guard: saved ? toView(saved) : null,
-    };
-  } catch (err) {
-    const message = err instanceof Error ? err.message : "Auto-Pilot rescue failed.";
-    if (isTransient(err)) {
-      const released = await patch(claimed.id, "ARMED", { note: message }, ["EXECUTING"]);
-      return {
-        ok: false,
-        action: "error",
-        verdict: triage.verdict,
-        score: scored.score,
-        error: message,
-        receipt: null,
-        guard: released ? toView(released) : toView({ ...claimed, status: "ARMED", note: message }),
-      };
-    }
-    const stuck = await patch(claimed.id, "EXECUTING", { note: message }, ["EXECUTING"]);
-    return {
-      ok: false,
-      action: "error",
-      verdict: triage.verdict,
-      score: scored.score,
-      error: message,
-      receipt: null,
-      guard: stuck ? toView(stuck) : toView({ ...claimed, status: "EXECUTING", note: message }),
+      receipt: rescueReceipt(preview, scored.score, true, null, "DRILL_3AM"),
+      guard: toView(row),
     };
   }
+  const claimed = await claimGuard(row.id);
+  if (!claimed) return held(row, scored.score, "EJECT_NOW");
+  const receipt = rescueReceipt({ ...claimed, triggerReason: "DRILL_3AM" }, scored.score, true, null, "DRILL_3AM");
+  const saved = await patch(claimed.id, "EXECUTED", { triggerReason: "DRILL_3AM", note: receipt.note }, ["EXECUTING"]);
+  return { ok: true, action: "simulated", verdict: "EJECT_NOW", score: scored.score, error: null, receipt, guard: saved ? toView(saved) : null };
 }
 
 export async function readAutoPilotBoard(wallet: string, mint: string): Promise<AutoPilotBoard> {
@@ -862,6 +972,35 @@ export async function readAutoPilotBoard(wallet: string, mint: string): Promise<
     executorPublicKey: identity.executorPublicKey,
     broadcastReady: identity.broadcastReady,
     pubkeyMismatch: identity.pubkeyMismatch,
+  };
+}
+
+
+async function armBaseline(demo: boolean, mint: string, raw: string, usd: number, threshold: number, holding: Holding): Promise<TapeFields> {
+  const tape = emptyTape();
+  let liquidity = holding.liquidityUsd > 0 ? holding.liquidityUsd : null;
+  let poolAddress = holding.pool || null;
+  if (!demo && process.env.COINGECKO_API_KEY?.trim()) {
+    const pools = await fetchPools(mint).catch(() => []);
+    if (pools[0]) {
+      poolAddress = pools[0].address;
+      liquidity = pools[0].reserveUsd;
+    }
+  }
+  let exit: number | null = usd > 0 ? usd : null;
+  if (!demo) {
+    const quote = await quoteExitTape(mint, raw, process.env.JUPITER_API_KEY?.trim());
+    if (quote.status === "ok") exit = quote.exitUsd;
+  }
+  return {
+    ...tape,
+    poolAddress,
+    armExitUsd: exit,
+    highExitUsd: exit,
+    prevExitUsd: exit,
+    armLiquidityUsd: liquidity,
+    prevLiquidityUsd: liquidity,
+    drawdownBandPct: drawdownBandPct(threshold, liquidity, holding.topHolderPct),
   };
 }
 
@@ -934,6 +1073,7 @@ export async function armAutoPilotGuard(input: {
     demo,
     drillNonce: nonce(),
     approveSignature,
+    ...(await armBaseline(demo, input.mint, raw, usd, threshold, snapshotOf(input.holding, input.mint, symbol, usd, raw))),
   };
   if (!demo && !isMint(row.userInputAta)) throw new Error("Token account is not a Solana address.");
   if (!demo) {
@@ -1013,25 +1153,27 @@ export async function runAutoPilotTick(input?: {
   strictLive?: boolean;
 }) {
   const rows = await listArmed(input?.id);
-  const results: AutoPilotTrigger[] = [];
-  for (const row of rows) {
-    try {
+  const settled = await Promise.allSettled(
+    rows.map(async (row) => {
       const demo = row.demo || row.walletAddress === DEMO_WALLET;
       const drill = Boolean(input?.force) && (Boolean(input?.forceAuthorized) || demo);
-      if (drill) results.push(await evaluateGuard(row, true, true));
-      else if (!demo && input?.strictLive) results.push(await evaluateGuard(row, false, false, true));
-      else results.push(await evaluateGuard(row, false, false));
-    } catch (err) {
-      results.push({
-        ok: false,
-        action: "error",
-        verdict: null,
-        score: null,
-        error: err instanceof Error ? err.message : "Auto-Pilot tick failed.",
-        receipt: null,
-        guard: toView(row),
-      });
-    }
-  }
+      if (drill) return evaluateGuard(row, true, true);
+      if (demo || isArchivedMint(row.mint)) return evaluateGuard(row, false, false);
+      return evaluateTape(row);
+    }),
+  );
+  const results: AutoPilotTrigger[] = settled.map((item, index) => {
+    if (item.status === "fulfilled") return item.value;
+    const reason = item.reason;
+    return {
+      ok: false,
+      action: "error" as const,
+      verdict: null,
+      score: null,
+      error: reason instanceof Error ? reason.message : "Auto-Pilot tick failed.",
+      receipt: null,
+      guard: toView(rows[index]!),
+    };
+  });
   return { ok: true, checked: rows.length, results };
 }

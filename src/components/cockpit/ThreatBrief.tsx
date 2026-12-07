@@ -47,6 +47,7 @@ export function ThreatBrief({
   triage,
   executor,
   ready,
+  tapeNote,
   tokenCount,
   threshold,
   pad,
@@ -59,6 +60,7 @@ export function ThreatBrief({
   triage: TriageResult | null;
   executor: string | null;
   ready: boolean;
+  tapeNote?: string | null;
   tokenCount: number;
   threshold: number;
   pad: Pad;
@@ -128,6 +130,7 @@ export function ThreatBrief({
           </ul>
           <CopyLine label="Token" value={holding.mint} />
           <p className="text-sm text-slate">{ready ? "Auto-Protect is live and ready." : "Auto-Protect stays simulated until the executor and Jupiter are both set."}</p>
+          {tapeNote && <p className="text-sm leading-relaxed text-slate">{tapeNote}</p>}
           {executor && <CopyLine label="Executor" value={executor} />}
           <p className="text-sm leading-relaxed text-slate">Data source: CoinGecko On-Chain · {tokenCount} tokens scanned</p>
         </div>

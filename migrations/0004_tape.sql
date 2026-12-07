@@ -1,0 +1,12 @@
+alter table autopilot_guards add column if not exists pool_address text;
+alter table autopilot_guards add column if not exists arm_exit_usd double precision;
+alter table autopilot_guards add column if not exists high_exit_usd double precision;
+alter table autopilot_guards add column if not exists pending_high_exit_usd double precision;
+alter table autopilot_guards add column if not exists prev_exit_usd double precision;
+alter table autopilot_guards add column if not exists arm_liquidity_usd double precision;
+alter table autopilot_guards add column if not exists prev_liquidity_usd double precision;
+alter table autopilot_guards add column if not exists drawdown_band_pct double precision;
+alter table autopilot_guards add column if not exists dip_breached_at timestamptz;
+alter table autopilot_guards add column if not exists bad_quote_streak integer not null default 0;
+alter table autopilot_guards add column if not exists retry_count integer not null default 0;
+alter table autopilot_guards add column if not exists trigger_reason text;

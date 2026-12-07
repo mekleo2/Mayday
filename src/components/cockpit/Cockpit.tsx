@@ -54,8 +54,15 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
   const [openCite, setOpenCite] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [armAllTick, setArmAllTick] = useState(0);
-  const [guardMeta, setGuardMeta] = useState<{ executor: string | null; ready: boolean }>({ executor: null, ready: false });
-  const onGuardMeta = useCallback((meta: { executor: string | null; ready: boolean }) => setGuardMeta(meta), []);
+  const [guardMeta, setGuardMeta] = useState<{ executor: string | null; ready: boolean; tapeNote: string | null }>({
+    executor: null,
+    ready: false,
+    tapeNote: null,
+  });
+  const onGuardMeta = useCallback(
+    (meta: { executor: string | null; ready: boolean; tapeNote: string | null }) => setGuardMeta(meta),
+    [],
+  );
   const [clock, setClock] = useState("--:--:--");
   const [liveHoldings, setLiveHoldings] = useState<Holding[] | null>(null);
   const [flight, setFlight] = useState<FlightRecord>(() => previewFlightRecord());
@@ -573,6 +580,7 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
             triage={triage}
             executor={guardMeta.executor}
             ready={guardMeta.ready}
+            tapeNote={guardMeta.tapeNote}
             tokenCount={holdings.length}
             threshold={flight.threshold}
             pad={suggested}

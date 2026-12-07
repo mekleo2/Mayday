@@ -19,6 +19,43 @@ type OrderBody = {
   error?: string;
 };
 
+export type ExitQuote =
+  | { status: "ok"; exitUsd: number }
+  | { status: "no_route" }
+  | { status: "transient_error" };
+
+/** Quote-only tape. A null transaction is a valid quote. Never used to sign. */
+export async function quoteExitTape(inputMint: string, amount: string, apiKey: string | undefined): Promise<ExitQuote> {
+  if (!apiKey || !/^\d+$/.test(amount) || amount === "0") return { status: "transient_error" };
+  const url = new URL(ORDER_URL);
+  url.searchParams.set("inputMint", inputMint);
+  url.searchParams.set("outputMint", LANDING_PADS.USDC.mint);
+  url.searchParams.set("amount", amount);
+  url.searchParams.set("slippageBps", "300");
+  try {
+    const res = await fetch(url, {
+      headers: { "x-api-key": apiKey, accept: "application/json" },
+      signal: AbortSignal.timeout(3000),
+    });
+    if (res.status === 429 || res.status >= 500 || res.status === 408) return { status: "transient_error" };
+    const text = await res.text();
+    if (!res.ok) {
+      if (res.status === 400 && /taker|required|missing/i.test(text) && !/route/i.test(text)) {
+        return { status: "transient_error" };
+      }
+      return { status: "no_route" };
+    }
+    const order = JSON.parse(text) as OrderBody;
+    const code = order.errorCode;
+    if (code !== undefined && code !== null && code !== 0 && code !== "0" && !order.outAmount) return { status: "no_route" };
+    const raw = Number(order.outAmount);
+    if (!Number.isFinite(raw) || raw <= 0) return { status: "no_route" };
+    return { status: "ok", exitUsd: raw / 1e6 };
+  } catch {
+    return { status: "transient_error" };
+  }
+}
+
 function emptyPlan(pad: Pad, error: string | null, demo: boolean, tiers: EjectTier[] = []): EjectPlan {
   return {
     demo,

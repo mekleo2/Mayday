@@ -4,6 +4,7 @@ import { armAutoPilot, armAutoPilotBatch, disarmAutoPilot, readAutoPilot, trigge
 import type { AutoPilotStatus, AutoPilotView } from "@/lib/seat/autopilot.types";
 import { TOKEN_PROGRAM_ID_STR, delegationBlockReason } from "@/lib/seat/delegate-policy";
 import type { RwaChanges } from "@/lib/seat/parachute";
+import { triggerLabel } from "@/lib/seat/tape";
 import type { Holding, Receipt } from "@/lib/seat/types";
 
 type Busy = "arm" | "arm-all" | "arm-selected" | "disarm" | "drill" | null;
@@ -69,7 +70,7 @@ export function AutoPilotCard({
   pickedMints: string[];
   onRoster: (roster: Record<string, AutoPilotStatus>) => void;
   armAllTick?: number;
-  onMeta?: (meta: { executor: string | null; ready: boolean }) => void;
+  onMeta?: (meta: { executor: string | null; ready: boolean; tapeNote: string | null }) => void;
   onRescue: (receipt: Receipt) => void;
   onNote: (note: string) => void;
 }) {
@@ -96,8 +97,12 @@ export function AutoPilotCard({
   }, [roster, onRoster]);
 
   useEffect(() => {
-    onMeta?.({ executor, ready: broadcastReady });
-  }, [executor, broadcastReady, onMeta]);
+    onMeta?.({
+      executor,
+      ready: broadcastReady,
+      tapeNote: guard ? triggerLabel(guard.triggerReason, guard.drawdownBandPct) : null,
+    });
+  }, [executor, broadcastReady, guard, onMeta]);
 
   const seenArmAll = useRef(0);
   useEffect(() => {
@@ -434,10 +439,21 @@ export function AutoPilotCard({
       )}
       {armable.length === 0 && <p className="mt-2 text-sm text-slate">No tokens here can be protected. USDC and safe assets stay put.</p>}
       {armed && guard && (
-        <p className="mt-3 text-sm text-emerald">
-          Protected 24/7 · {guard.symbol} exits into {guard.parachutePad}
-          {guard.parachutePad !== pad ? `. Turn it on again to switch the exit to ${pad}.` : "."}
-        </p>
+        <>
+          <p className="mt-3 text-sm text-emerald">
+            Protected 24/7 · {guard.symbol} exits into {guard.parachutePad}
+            {guard.parachutePad !== pad ? `. Turn it on again to switch the exit to ${pad}.` : "."}
+          </p>
+          <p className="mt-1 text-sm text-slate">
+            Trailing stop: -{Math.round(guard.drawdownBandPct ?? 30)}% from peak · Instant exit on rug
+          </p>
+        </>
+      )}
+      {guard?.status === "POOL_GONE" && (
+        <p className="mt-3 text-sm text-amber">Pool liquidity is gone — tokens kept safely in your wallet</p>
+      )}
+      {guard?.status === "RETRY_EXHAUSTED" && (
+        <p className="mt-3 text-sm text-amber">Rescue tried 3 times and stopped. Tokens stayed in your wallet.</p>
       )}
       {guard?.status === "EXECUTING" && <p className="mt-3 text-sm text-amber">Rescue in progress{guard.note ? ` · ${guard.note}` : ""}</p>}
       {guard?.status === "EXECUTED" && (
