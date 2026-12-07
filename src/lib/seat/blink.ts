@@ -82,8 +82,23 @@ export function rescueActionUrl(q: {
   return `${appOrigin()}/api/actions/eject?${params.toString()}`;
 }
 
-export function dialBlinkUrl(action: string) {
-  return `https://dial.to/?action=${encodeURIComponent(`solana-action:${action}`)}`;
+export function blinkPageUrl(q: {
+  mint: string;
+  token: string;
+  pad: Pad;
+  score: number;
+  saved?: number;
+  id?: string;
+}) {
+  const params = new URLSearchParams({
+    mint: q.mint,
+    token: q.token,
+    pad: q.pad,
+    score: String(Math.round(q.score)),
+  });
+  if (q.saved != null) params.set("saved", String(q.saved));
+  if (q.id) params.set("id", q.id);
+  return `${appOrigin()}/blink?${params.toString()}`;
 }
 
 export function completedPayload(origin: string, q: BlinkQuery) {

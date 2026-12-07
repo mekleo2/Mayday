@@ -12,6 +12,7 @@ const headers = {
 
 const body = {
   rules: [
+    { pathPattern: "/blink", apiPath: "/api/actions/eject" },
     { pathPattern: "/eject/**", apiPath: "/api/actions/eject" },
     { pathPattern: "/api/actions/eject", apiPath: "/api/actions/eject" },
   ],

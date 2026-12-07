@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { WEIGHTS, type Pad } from "@/lib/seat/constants";
-import { dialBlinkUrl, rescueActionUrl } from "@/lib/seat/blink";
+import { blinkPageUrl } from "@/lib/seat/blink";
 import { compactMoney, shortMint } from "@/components/cockpit/format";
 import type { ScoredHolding, TriageResult } from "@/lib/seat/types";
 
@@ -138,7 +138,7 @@ export function ThreatBrief({
 
 function BlinkShare({ mint, token, pad, score }: { mint: string; token: string; pad: Pad; score: number }) {
   const [copied, setCopied] = useState(false);
-  const dial = dialBlinkUrl(rescueActionUrl({ mint, token, pad, score }));
+  const link = blinkPageUrl({ mint, token, pad, score });
   return (
     <div className="mt-4">
       <p className="text-sm font-medium">Share Rescue Blink</p>
@@ -147,7 +147,7 @@ function BlinkShare({ mint, token, pad, score }: { mint: string; token: string; 
           type="button"
           className="min-h-11 rounded-xl border border-white/10 bg-[#191C22] text-sm"
           onClick={() => {
-            void navigator.clipboard.writeText(dial).then(() => {
+            void navigator.clipboard.writeText(link).then(() => {
               setCopied(true);
               window.setTimeout(() => setCopied(false), 1600);
             });
@@ -156,12 +156,12 @@ function BlinkShare({ mint, token, pad, score }: { mint: string; token: string; 
           {copied ? "Copied Blink link" : "Copy Blink Link"}
         </button>
         <a
-          href={dial}
+          href={link}
           target="_blank"
           rel="noopener noreferrer"
           className="inline-flex min-h-11 items-center justify-center rounded-xl border border-white/10 text-sm"
         >
-          Preview on dial.to
+          Preview Blink
         </a>
       </div>
     </div>

@@ -3,7 +3,7 @@ import { Download, RefreshCw } from "lucide-react";
 import { Link } from "@tanstack/react-router";
 import { Bezel } from "@/components/cockpit/Bezel";
 import { money } from "@/components/cockpit/format";
-import { dialBlinkUrl, rescueActionUrl } from "@/lib/seat/blink";
+import { blinkPageUrl } from "@/lib/seat/blink";
 import type { Receipt } from "@/lib/seat/types";
 
 export function BlackBoxReceipt({
@@ -25,17 +25,15 @@ export function BlackBoxReceipt({
   const held = receipt.liveHeldUsd ?? receipt.heldCounterfactualUsd;
   const auto = receipt.note.startsWith("AUTO-PILOT RESCUE");
   const [blinkCopied, setBlinkCopied] = useState(false);
-  const dial = dialBlinkUrl(
-    rescueActionUrl({
-      mint: receipt.mint,
-      token: receipt.symbol,
-      pad: receipt.pad,
-      score: receipt.score,
-      saved: receipt.savedUsd,
-      id: receipt.id,
-    }),
-  );
-  const shareText = `Mayday rescued $${receipt.symbol} into ${receipt.pad}. ${dial}`;
+  const link = blinkPageUrl({
+    mint: receipt.mint,
+    token: receipt.symbol,
+    pad: receipt.pad,
+    score: receipt.score,
+    saved: receipt.savedUsd,
+    id: receipt.id,
+  });
+  const shareText = `Mayday rescued $${receipt.symbol} into ${receipt.pad}. ${link}`;
   return (
     <Bezel className="border-emerald/40 bg-emerald/10 p-4">
       <p className="text-sm font-medium text-emerald">Rescue complete</p>
@@ -66,7 +64,7 @@ export function BlackBoxReceipt({
         <button
           type="button"
           onClick={() => {
-            void navigator.clipboard.writeText(dial).then(() => {
+            void navigator.clipboard.writeText(link).then(() => {
               setBlinkCopied(true);
               window.setTimeout(() => setBlinkCopied(false), 1600);
             });

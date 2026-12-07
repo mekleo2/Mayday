@@ -11,6 +11,7 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as ActionsDotjsonRouteImport } from './routes/actions[.]json'
+import { Route as BlinkRouteImport } from './routes/blink'
 import { Route as EjectIdRouteImport } from './routes/eject/$id'
 import { Route as ApiActionsEjectRouteImport } from './routes/api/actions/eject'
 import { Route as ApiAutopilotTickRouteImport } from './routes/api/autopilot/tick'
@@ -24,6 +25,11 @@ const IndexRoute = IndexRouteImport.update({
 const ActionsDotjsonRoute = ActionsDotjsonRouteImport.update({
   id: '/actions.json',
   path: '/actions.json',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const BlinkRoute = BlinkRouteImport.update({
+  id: '/blink',
+  path: '/blink',
   getParentRoute: () => rootRouteImport,
 } as any)
 const EjectIdRoute = EjectIdRouteImport.update({
@@ -50,6 +56,7 @@ const ApiSolanaRpcRoute = ApiSolanaRpcRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/actions.json': typeof ActionsDotjsonRoute
+  '/blink': typeof BlinkRoute
   '/eject/$id': typeof EjectIdRoute
   '/api/actions/eject': typeof ApiActionsEjectRoute
   '/api/autopilot/tick': typeof ApiAutopilotTickRoute
@@ -58,6 +65,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/actions.json': typeof ActionsDotjsonRoute
+  '/blink': typeof BlinkRoute
   '/eject/$id': typeof EjectIdRoute
   '/api/actions/eject': typeof ApiActionsEjectRoute
   '/api/autopilot/tick': typeof ApiAutopilotTickRoute
@@ -67,6 +75,7 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/actions.json': typeof ActionsDotjsonRoute
+  '/blink': typeof BlinkRoute
   '/eject/$id': typeof EjectIdRoute
   '/api/actions/eject': typeof ApiActionsEjectRoute
   '/api/autopilot/tick': typeof ApiAutopilotTickRoute
@@ -77,6 +86,7 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/actions.json'
+    | '/blink'
     | '/eject/$id'
     | '/api/actions/eject'
     | '/api/autopilot/tick'
@@ -85,6 +95,7 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/actions.json'
+    | '/blink'
     | '/eject/$id'
     | '/api/actions/eject'
     | '/api/autopilot/tick'
@@ -93,6 +104,7 @@ export interface FileRouteTypes {
     | '__root__'
     | '/'
     | '/actions.json'
+    | '/blink'
     | '/eject/$id'
     | '/api/actions/eject'
     | '/api/autopilot/tick'
@@ -102,6 +114,7 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   ActionsDotjsonRoute: typeof ActionsDotjsonRoute
+  BlinkRoute: typeof BlinkRoute
   EjectIdRoute: typeof EjectIdRoute
   ApiActionsEjectRoute: typeof ApiActionsEjectRoute
   ApiAutopilotTickRoute: typeof ApiAutopilotTickRoute
@@ -122,6 +135,13 @@ declare module '@tanstack/react-router' {
       path: '/actions.json'
       fullPath: '/actions.json'
       preLoaderRoute: typeof ActionsDotjsonRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/blink': {
+      id: '/blink'
+      path: '/blink'
+      fullPath: '/blink'
+      preLoaderRoute: typeof BlinkRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/eject/$id': {
@@ -158,6 +178,7 @@ declare module '@tanstack/react-router' {
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   ActionsDotjsonRoute: ActionsDotjsonRoute,
+  BlinkRoute: BlinkRoute,
   EjectIdRoute: EjectIdRoute,
   ApiActionsEjectRoute: ApiActionsEjectRoute,
   ApiAutopilotTickRoute: ApiAutopilotTickRoute,
