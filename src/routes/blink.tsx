@@ -203,6 +203,16 @@ function BlinkPage({ seat }: { seat: SeatWallet }) {
         <Link to="/" className="mt-3 inline-flex min-h-11 w-full items-center justify-center rounded-xl border border-white/10 text-sm">
           Back to Mayday
         </Link>
+        <p className="mt-4 text-center text-xs text-slate">
+          <a
+            href="https://www.coingecko.com/en/api"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-slate underline decoration-white/20 underline-offset-2"
+          >
+            Data by CoinGecko API
+          </a>
+        </p>
       </article>
     </main>
   );

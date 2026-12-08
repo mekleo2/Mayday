@@ -689,6 +689,16 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
       <p className="mt-8 text-center text-xs text-slate">
         Non-custodial · Tokens stay in your wallet · Powered by Jupiter & Solana · Revoke anytime
       </p>
+      <p className="mt-2 text-center text-xs text-slate">
+        <a
+          href="https://www.coingecko.com/en/api"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="text-slate underline decoration-white/20 underline-offset-2"
+        >
+          Data by CoinGecko API
+        </a>
+      </p>
       </main>
     </div>
   );

@@ -263,6 +263,16 @@ function ApproveCard({ seat }: { seat: SeatWallet }) {
           </button>
         </section>
       )}
+      <p className="mt-6 text-center text-xs text-slate">
+        <a
+          href="https://www.coingecko.com/en/api"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="text-slate underline decoration-white/20 underline-offset-2"
+        >
+          Data by CoinGecko API
+        </a>
+      </p>
     </main>
   );
 }
