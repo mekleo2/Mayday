@@ -26,6 +26,7 @@ import { readWalletFingerprint } from "@/lib/seat/wallet-watcher";
 import { readWalletView, writeWalletView } from "@/lib/seat/wallet-session";
 
 type Phase = "idle" | "arming" | "slip1" | "slip3" | "slip5" | "signing" | "done";
+type ExitPct = 25 | 50 | 75 | 100;
 
 const balanceInflight = new Map<string, Promise<void>>();
 
@@ -46,6 +47,16 @@ function phaseFor(bps: number): Phase {
   return "slip5";
 }
 
+function manualSellAmount(raw: string | undefined, pct: ExitPct): { amount: string } | { error: string } {
+  const clean = raw?.trim() ?? "";
+  if (pct === 100 && !/^\d+$/.test(clean)) return { amount: "" };
+  if (!/^\d+$/.test(clean)) return { error: "Amount too small to exit — choose a higher percentage." };
+  const rawBalance = BigInt(clean);
+  const sellRaw = pct === 100 ? rawBalance : (rawBalance * BigInt(pct)) / 100n;
+  if (sellRaw <= 0n) return { error: "Amount too small to exit — choose a higher percentage." };
+  return { amount: sellRaw.toString() };
+}
+
 export function Cockpit({ seat }: { seat: SeatWallet }) {
   const [replay, setReplay] = useState(false);
   const [replayId, setReplayId] = useState<string | null>(null);
@@ -53,6 +64,8 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
   const [padOverride, setPadOverride] = useState<Pad | null>(null);
   const [usdcSafe, setUsdcSafe] = useState(false);
   const [coverOpen, setCoverOpen] = useState(false);
+  const [manualExitPct, setManualExitPct] = useState<ExitPct>(100);
+  const [manualExitNote, setManualExitNote] = useState<string | null>(null);
   const [phase, setPhase] = useState<Phase>("idle");
   const phaseRef = useRef<Phase>("idle");
   phaseRef.current = phase;
@@ -318,8 +331,17 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
     setTriage(null);
     setPadOverride(null);
     setCoverOpen(false);
+    setManualExitPct(100);
+    setManualExitNote(null);
     setPhase("idle");
   }, [selected.id, replay]);
+
+  useEffect(() => {
+    if (phase === "done") {
+      setManualExitPct(100);
+      setManualExitNote(null);
+    }
+  }, [phase]);
 
   function armReplay() {
     setReplay((on) => {
@@ -357,6 +379,16 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
   async function eject() {
     if (!coverOpen || phase !== "idle") return;
     if (selected.verdict !== "EJECT_NOW" && !realWallet) return;
+    setManualExitNote(null);
+    if (selected.mint === LANDING_PADS[suggested].mint) {
+      setManualExitNote("This token is already the exit asset.");
+      return;
+    }
+    const sized = manualSellAmount(selected.rawAmount, manualExitPct);
+    if ("error" in sized) {
+      setManualExitNote(sized.error);
+      return;
+    }
     setPhase("arming");
     setDeltaNote(null);
     let plan: EjectPlan;
@@ -364,7 +396,7 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
       plan = await planEject({
         data: {
           inputMint: selected.mint,
-          amount: selected.rawAmount ?? "",
+          amount: sized.amount,
           pad: suggested,
           owner: realWallet ? (seat.publicKey ?? "") : "",
           demo: !realWallet,
@@ -387,12 +419,13 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
 
     if (plan.demo || !plan.transaction || !plan.requestId) {
       if (!plan.demo) {
-        setWalletNote(plan.error ?? "No executable Jupiter transaction. Nothing was signed.");
+        if (manualExitPct < 100) setManualExitNote("Amount too small for a swap quote — try a higher percentage.");
+        else setWalletNote(plan.error ?? "No executable Jupiter transaction. Nothing was signed.");
         setPhase("idle");
         return;
       }
       const drop = replay ? 0.68 : 0.22;
-      const exitUsd = selected.usdValue;
+      const exitUsd = Math.round((selected.usdValue * manualExitPct) / 100);
       const held = Math.round(exitUsd * (1 - drop));
       const saved = exitUsd - held;
       stageReceipt(
@@ -440,7 +473,7 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
         setPhase("idle");
         return;
       }
-      const exitUsd = selected.usdValue;
+      const exitUsd = Math.round((selected.usdValue * manualExitPct) / 100);
       const next: Receipt = {
         id,
         symbol: selected.symbol,
@@ -749,6 +782,13 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
             onFlip={() => setCoverOpen(true)}
             onPull={eject}
             part="manual"
+            manualExitPct={manualExitPct}
+            onManualExitPct={(pct) => {
+              setManualExitPct(pct);
+              setManualExitNote(null);
+            }}
+            sellEstimate={selected.usdValue > 0 ? `~$${Math.round((selected.usdValue * manualExitPct) / 100)}` : null}
+            manualExitNote={manualExitNote}
           />
           {receipt && (
             <div className="mt-5">
