@@ -8,9 +8,21 @@ Mayday is a non-custodial, 24/7 early-exit and rug-protection engine for Solana.
 
 You keep the tokens. One signature delegates a specific balance. You can revoke that permission at any time.
 
-## How Mayday Uses CoinGecko API
+![Live 3-column risk cockpit](docs/cockpit.jpg)
 
-CoinGecko is Mayday's primary intelligence layer for risk scoring, drawdown sizing, and liquidity-cliff checks. It is not a fallback for those jobs. Jupiter quotes the executable exit. Solana RPC reads raw token balances. Pool liquidity, volume, price change, holder concentration, and the wallet's trade history come from CoinGecko.
+Live 3-column risk cockpit: 12-token scan, CoinGecko 5-minute OHLCV sparklines, weighted risk breakdown, and the live Alchemy balance watcher.
+
+![Live Claude MCP wallet scan](docs/claude-mcp.jpg)
+
+Live Claude `/api/mcp` wallet scan and risk triage.
+
+| ![Approve handoff](docs/approve-handoff.png) | ![Rescue Blink](docs/rescue-blink.png) |
+|---|---|
+| Non-custodial 15-minute HMAC-signed `/approve` delegation screen. | Self-hosted Solana Action `/blink` rescue card. |
+
+## How CoinGecko API is used
+
+CoinGecko is Mayday's primary intelligence layer for risk scoring, drawdown sizing, and liquidity-cliff checks. It is not a fallback for those jobs. Every price, pool-liquidity read, 5-minute OHLCV sparkline, and risk score is grounded in this live CoinGecko API data. Jupiter quotes the executable exit. Solana RPC reads raw token balances.
 
 Every REST call goes to `https://pro-api.coingecko.com/api/v3` with header `x-cg-pro-api-key` (`COINGECKO_API_KEY`). The client is `src/lib/seat/coingecko.ts`.
 
@@ -29,6 +41,18 @@ The on-demand AI Risk Check can also call CoinGecko Pro MCP at `https://mcp.pro-
 Liquidity under $1,000 is **Thin pool**: the structural score is floored at 75, so an already-rugged pool cannot display Safe. Under $10,000 the label is **Watch** and the score is floored at 45.
 
 The cockpit, `/approve`, and `/blink` each show a persistent [Data by CoinGecko API](https://www.coingecko.com/en/api) line. No CoinGecko key is stored in the repo. `COINGECKO_API_KEY` is server-only.
+
+## How Solana is used
+
+The wallet connects through the Wallet Standard, including Seeker Connect. The browser never holds the executor key.
+
+**Delegation.** Auto-Protect is an SPL Token or Token-2022 `approve` for one mint and the full raw balance at that moment. **Protect all (1 signature)** and **Protect selected** batch those approves into one wallet transaction. Each mint gets its own guard. A later rescue sells **100%** of that approved amount. Manual Exit is separate and cockpit-only: **25% / 50% / 75% / 100%**. The atomic size is `pct === 100 ? rawBalance : (rawBalance * BigInt(pct)) / 100n`. Auto-Protect, `/approve`, `/blink`, and `/api/mcp` ignore that percentage.
+
+**Balance watcher.** While a wallet is connected and the tab is visible, the cockpit diffs confirmed SOL, SPL, and Token-2022 balances every 8 seconds. Those reads are `getBalance` and `getTokenAccountsByOwner` posted to same-origin `/api/solana/rpc`. The server forwards them to Alchemy when `ALCHEMY_API_KEY` is the configured RPC. The key stays on the server. A changed balance or mint refreshes the scan. The cockpit keeps the top **12** tokens by USD value.
+
+**Exits.** User-signed orders call `GET /swap/v2/order` with `slippageBps` omitted, so Jupiter RTSE sets dynamic slippage. A rejected RTSE request falls back to 500 bps, then 800. Delegated Auto-Protect rescues call `GET /swap/v2/build?slippageBps=rtse` and retry once at 800 bps on a fast dump, a liquidity cliff, or slippage error `0x1771` / `6001`.
+
+**Actions.** Mayday hosts the Action itself: `GET /blink` and `GET/POST /api/actions/eject`, registered from `GET /actions.json`.
 
 ## Why static rug scores fail
 
@@ -119,6 +143,7 @@ src/lib/mcp/                         Overview, intents, prepare, confirm
 src/lib/seat/tape.ts                 Trigger rules
 src/lib/seat/jupiter.ts              Quote, order, execute
 src/lib/seat/autopilot.ts            Arm, revoke, tick, delegated swap
+src/lib/seat/wallet-watcher.ts        8-second balance diff via /api/solana/rpc
 src/lib/seat/coingecko.ts            On-chain reads
 src/lib/seat/risk-engine.ts          Structural score and wallet band input
 src/lib/seat/constants.ts            USDC, GLDx, SPYx, NVDAx mints
@@ -142,7 +167,7 @@ vercel.json                          Cron: * * * * * → /api/autopilot/tick
 
 Revoke from the app, or revoke the SPL delegate in any wallet. Either one ends the permission.
 
-## Local development
+## Setup & Running Locally
 
 ```bash
 npm install
@@ -155,7 +180,7 @@ npx tsc --noEmit
 
 `db:migrate` applies `migrations/0002_squadron.sql`, `migrations/0003_autopilot.sql`, and `migrations/0004_tape.sql` in order. Each file runs once inside a transaction. `0004_tape.sql` is `ADD COLUMN IF NOT EXISTS`, so existing guards keep working. With no `DATABASE_URL`, migrate exits immediately and the local PGLite path applies the same files on startup.
 
-Copy `.env.example`. Do not commit real keys. Anything prefixed `VITE_` is visible in the browser.
+Copy `.env.example`. Every value there is an empty placeholder. Do not commit real keys. Anything prefixed `VITE_` is visible in the browser.
 
 | Variable | Where | Purpose |
 |---|---|---|
