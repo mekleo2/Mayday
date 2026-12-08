@@ -8,11 +8,35 @@ Mayday is a non-custodial, 24/7 early-exit and rug-protection engine for Solana.
 
 You keep the tokens. One signature delegates a specific balance. You can revoke that permission at any time.
 
+## How Mayday Uses CoinGecko API
+
+CoinGecko is Mayday's primary intelligence layer for risk scoring, drawdown sizing, and liquidity-cliff checks. It is not a fallback for those jobs. Jupiter quotes the executable exit. Solana RPC reads raw token balances. Pool liquidity, volume, price change, holder concentration, and the wallet's trade history come from CoinGecko.
+
+Every REST call goes to `https://pro-api.coingecko.com/api/v3` with header `x-cg-pro-api-key` (`COINGECKO_API_KEY`). The client is `src/lib/seat/coingecko.ts`.
+
+| Endpoint | Use |
+|---|---|
+| `/onchain/wallets/{address}/balances?networks=solana` | Wallet token balances and USD marks |
+| `/onchain/wallets/{address}/pnl?networks=solana` | Realized PnL used to size the personal exit band |
+| `/onchain/networks/solana/wallets/{address}/trades?per_page=100` | Recent buys and sells for that same band |
+| `/onchain/networks/solana/tokens/{mint}/pools` | Pool reserve, 5-minute volume, price change, and buy/sell counts |
+| `/onchain/networks/solana/pools/{pool}/ohlcv/minute?aggregate=5&limit=24` | About two hours of 5-minute closes for the cockpit sparkline |
+| `/onchain/networks/solana/tokens/{mint}/info` | GT score and top-holder concentration |
+| `/onchain/networks/solana/tokens/multi/{mints}` | Spot price, 24-hour change, and FDV |
+
+The on-demand AI Risk Check can also call CoinGecko Pro MCP at `https://mcp.pro-api.coingecko.com/mcp` (`src/lib/seat/triage.functions.ts`) with the same key. If that call fails, Mayday uses the REST reads above. The tape does not wait on the MCP call.
+
+Liquidity under $1,000 is **Thin pool**: the structural score is floored at 75, so an already-rugged pool cannot display Safe. Under $10,000 the label is **Watch** and the score is floored at 45.
+
+The cockpit, `/approve`, and `/blink` each show a persistent [Data by CoinGecko API](https://www.coingecko.com/en/api) line. No CoinGecko key is stored in the repo. `COINGECKO_API_KEY` is server-only.
+
 ## Why static rug scores fail
 
 A 5-minute structural score is a portrait of the pool: liquidity, buy/sell mix, holder concentration. A memecoin can run from nothing to a peak and back to nothing inside that window and still read "Safe."
 
-Mayday keeps that score. It is what you see on screen, and it sets how wide your personal exit band is. It does not fire the swap.
+Mayday keeps that score. It is what you see on screen, and it sets how wide your personal exit band is. It does not fire the swap by itself.
+
+The score is computed in `src/lib/seat/risk-engine.ts` from CoinGecko pool and holder data. Liquidity under $1,000 is **Thin pool** and the score is floored at 75, so a dead pool cannot show Safe. Liquidity under $10,000 is **Watch**: the score is floored at 45, and a Hold is raised to Watch.
 
 The trigger is a separate tape: a Jupiter quote for the exact armed balance, taken about every 10 seconds. The number that matters is how many USDC that balance can still sell for, not a score that was fine five minutes ago.
 
@@ -30,7 +54,7 @@ The band is locked when you arm, from that wallet's CoinGecko on-chain round-tri
 
 Shipped in `5d0c1b5`. Implementation: `src/lib/seat/tape.ts`, `quoteExitTape` in `src/lib/seat/jupiter.ts`, and the tick in `src/lib/seat/autopilot.ts`. Vercel calls `GET /api/autopilot/tick` every minute (`vercel.json`). That request runs up to 6 passes, about 10 seconds apart, and stops by 55 seconds. Each pass handles at most 8 `ARMED` guards.
 
-The quote is `GET https://api.jup.ag/swap/v2/order` with no `taker`, a 3-second timeout, and `x-api-key`. `transaction: null` is a valid quote. USD value is `outAmount / 1e6` against USDC (`EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v`). A timeout, 429, or 5xx leaves the guard `ARMED` and does not count as a dead pool.
+The quote is `GET https://api.jup.ag/swap/v2/order` with no `taker` and no `slippageBps`, a 3-second timeout, and `x-api-key`. Omitting `slippageBps` lets Jupiter's Real-Time Slippage Estimator (RTSE) set tolerance. If that RTSE request is rejected, the order is retried at 500 bps and then 800 bps. `transaction: null` is a valid quote. USD value is `outAmount / 1e6` against USDC (`EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v`). A timeout, 429, or 5xx leaves the guard `ARMED` and does not count as a dead pool.
 
 The pool address is saved at arm time. Later liquidity reads use that pool. A missing CoinGecko reserve is unknown, not zero.
 
@@ -45,9 +69,11 @@ The pool address is saved at arm time. Later liquidity reads use that pool. A mi
 
 **Anti-wick trailing stop** (`TRAILING_STOP`). Down by at least the personal band from the peak, and less than 45%. The first check only marks the dip. The next check, about 10–20 seconds later, sells if it is still through the band. A recovery clears the mark. A routine 20% wick should not sell.
 
-**Slow bleed** (`SCORE_BLEED`). The structural score still crosses the wallet threshold. That path is the backup, not the fast path.
+**Slow bleed** (`SCORE_BLEED`). The structural score still crosses the wallet threshold. That path is the backup, not the fast path. It does not fire when known liquidity is under $1,000, or while a bad-quote streak is open (`src/lib/seat/autopilot.ts`).
 
-**Delegated execution.** The rescue is not a Jupiter transaction signed as the user. `GET /swap/v2/build` returns swap instructions so the executor can prepend an SPL delegate transfer of the approved balance, then sign one transaction. The user's destination is the armed pad. Default slippage is 300 bps. `FAST_DUMP`, `LIQUIDITY_CLIFF`, or a slippage failure retries once at 800 bps. Failed attempts increment `retry_count`. After 3, the guard becomes `RETRY_EXHAUSTED` and polling stops.
+**Delegated execution.** The rescue is not a Jupiter transaction signed as the user. The first attempt is `GET /swap/v2/build?slippageBps=rtse`, so RTSE estimates slippage for that token. The executor prepends an SPL delegate transfer of the approved balance, then signs one transaction. The user's destination is the armed pad. `FAST_DUMP`, `LIQUIDITY_CLIFF`, or a slippage failure (`0x1771` / `6001`) retries once at 800 bps. Failed attempts increment `retry_count`. After 3, the guard becomes `RETRY_EXHAUSTED` and polling stops.
+
+Cockpit exits, `/blink`, `/approve`, and other signable orders use `GET /swap/v2/order` with `slippageBps` omitted, so RTSE runs there too. A caller may pass an explicit `slippageBps` instead. The 500-then-800 fallback applies only when Jupiter rejects the RTSE request.
 
 **Dead pool.** A quote counts as dead when Jupiter has no route, or the exit is under $0.05 or under 2% of the armed exit while known liquidity is under $1,000. `bad_quote_streak` must hit 2 before the guard is marked `POOL_GONE`. No swap is broadcast. The tokens stay in the wallet.
 
@@ -77,16 +103,19 @@ Share links from the app point at `/blink?mint=…&token=…&pad=…&score=…`.
 
 ## Stack and layout
 
-TanStack Start (React 19, Vite, Nitro) on Vercel. Vercel Cron drives the watch loop. Neon Postgres stores guards and the community saved total; with `DATABASE_URL` unset, the server uses PGLite, then an in-memory bag if that is unavailable. Jupiter Swap API V2 quotes and builds. CoinGecko On-Chain reads wallet balances, PnL, trades, and pool stats. Alchemy is the Solana RPC when `ALCHEMY_API_KEY` is set. Wallet connections use the Wallet Standard adapters, including Seeker Connect.
+TanStack Start (React 19, Vite, Nitro) on Vercel. Vercel Cron drives the watch loop. Neon Postgres stores guards and the community saved total; with `DATABASE_URL` unset, the server uses PGLite, then an in-memory bag if that is unavailable. Jupiter Swap API V2 quotes and builds, with RTSE slippage. CoinGecko On-Chain is the risk, liquidity, and band source (see above). Alchemy is the Solana RPC when `ALCHEMY_API_KEY` is set. Wallet connections use the Wallet Standard adapters, including Seeker Connect.
 
 ```
 src/routes/index.tsx                 Cockpit
+src/routes/approve.tsx               1-click MCP approval
 src/routes/blink.tsx                 Self-hosted Blink card
 src/routes/eject/$id.tsx             Receipt
 src/routes/actions[.]json.ts         Solana Actions manifest
 src/routes/api/actions/eject.ts      Action GET/POST
+src/routes/api/mcp.ts                Agent MCP endpoint
 src/routes/api/autopilot/tick.ts     Cron watch loop
 src/routes/api/solana/rpc.ts         Same-origin RPC proxy
+src/lib/mcp/                         Overview, intents, prepare, confirm
 src/lib/seat/tape.ts                 Trigger rules
 src/lib/seat/jupiter.ts              Quote, order, execute
 src/lib/seat/autopilot.ts            Arm, revoke, tick, delegated swap
@@ -140,7 +169,8 @@ Copy `.env.example`. Do not commit real keys. Anything prefixed `VITE_` is visib
 | `COINGECKO_API_KEY` | Server | CoinGecko Pro / on-chain. Header `x-cg-pro-api-key`. |
 | `XAI_API_KEY` | Server | Optional. Powers the on-demand AI risk check. The tape does not require it. |
 | `DATABASE_URL` | Server | Neon or Postgres. Unset uses local PGLite, then memory. |
-| `CRON_SECRET` | Server | Bearer token for `GET /api/autopilot/tick` in production, and for forced drills. |
+| `CRON_SECRET` | Server | Bearer token for `GET /api/autopilot/tick` in production, and for forced drills. Also signs MCP links when `MCP_INTENT_SECRET` is unset. |
+| `MCP_INTENT_SECRET` | Server | HMAC for 15-minute `/approve` links. If unset, `CRON_SECRET` is used. If both are unset, prepare tools fail closed. |
 
 ## MCP server and 1-click approval
 
@@ -151,9 +181,9 @@ Endpoint: `https://mayday-one-iota.vercel.app/api/mcp`
 | Tool | What it does |
 |---|---|
 | `get_wallet_overview` | Finalized balances, risk badges (thin pools under $1,000, watch under $10,000), and armed guards. |
-| `prepare_arm_autopilot` | `single`, `selected`, or `all`. Returns a 15-minute `/approve` link. `includeUnsignedTx` adds a user-signed SPL approve. |
-| `prepare_disarm_autopilot` | Same two modes for revoke. |
-| `prepare_single_exit` | Jupiter tape quote plus a `/blink` link. The unsigned swap, when requested, is the normal user-signed Jupiter order. |
+| `prepare_arm_autopilot` | `single`, `selected`, or `all`. Returns a 15-minute `/approve` link. `includeUnsignedTx` adds a user-signed SPL approve. `all` skips dust under $0.50, and pools under $1,000 liquidity. |
+| `prepare_disarm_autopilot` | Same three modes (`single`, `selected`, `all`) for revoke. `all` revokes every armed guard. It does not reapply the dust filter. |
+| `prepare_single_exit` | Jupiter tape quote plus a `/blink` link. `slippageBps` is optional. Omit it and Jupiter uses dynamic RTSE (`slippageMode: "dynamic/RTSE"`). Pass 50–1500 to enforce that exact cap. The unsigned swap, when requested, is the normal user-signed Jupiter order. |
 | `confirm_guard_activation` | After an agent broadcasts an arm or disarm, verifies the finalized transaction and the on-chain delegate, then writes the guard. |
 
 Two ways to finish:
@@ -177,6 +207,9 @@ Cursor or Claude Desktop:
 
 ## Roadmap
 
-V2 is not built. The current limit is the 10-second quote, not the swap itself.
+V2 is planned and not built. Nothing below runs in production. The current limit is the 10-second quote, not the swap itself.
 
-- A sub-second worker on Yellowstone gRPC or Jito ShredStream, so a liquidity pull is seen in the slot it lands instead of on the next cron pass.
+- **Sub-second event streaming.** Replace 10-second cron polling with persistent CoinGecko WebSocket API streams: `OnchainTrade` for live pool swaps at about 0.1 seconds, and `OnchainPoolStats` for rolling buy/sell stats. Pair that with a dedicated Yellowstone gRPC or Jito ShredStream worker so a single-slot LP pull or a violent dump is seen in milliseconds, not on the next cron pass.
+- **MEV-protected rescue execution.** Add Jito bundles and dynamic priority-fee escalation on top of Jupiter Swap V2 RTSE and the 800 bps crash fallback, so an emergency exit can still land in the next block when meme-coin blocks are congested.
+- **Defensive routing and policy guardrails.** `GLDx`, `SPYx`, and `NVDAx` already exist as optional landing pads. V2 adds yield-bearing stablecoin exits, per-wallet policy caps, and proactive Telegram, X, and MCP alerts. SPL delegation stays non-custodial.
+- **Native Solana Mobile / Seeker app.** Package the cockpit and the 1-tap `/approve` handoff with the Solana Mobile Wallet Adapter, and push a notification when a held token flips to Watch or Thin pool.
