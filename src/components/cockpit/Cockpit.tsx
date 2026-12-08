@@ -486,7 +486,7 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
           ? "Liquidity looks stressed. Exit now, or turn on Auto-Protect so Mayday can leave if it gets worse."
           : selected.verdict === "WATCH"
             ? "This token needs a closer look. Turn on Auto-Protect to exit automatically if a rug starts."
-            : "Healthy liquidity. Turn on Auto-Protect to exit automatically if a rug starts.";
+            : "No active rug signals. Turn on Auto-Protect to exit automatically if a rug starts.";
   const selectedLabel = poolRiskLabel(selected);
   const selectedTone =
     selectedLabel === "Thin pool" || selectedLabel === "High risk"
