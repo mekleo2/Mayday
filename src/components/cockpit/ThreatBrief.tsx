@@ -120,14 +120,21 @@ export function ThreatBrief({
         <div className="mt-3 space-y-4">
           <Spark points={holding.spark} hot={holding.verdict === "EJECT_NOW"} />
           <ul className="space-y-2">
-            {ROWS.map((row) => (
-              <li key={row.key} className="flex items-center justify-between gap-3 text-sm">
-                <span className="text-slate">
-                  {row.label} · {Math.round(WEIGHTS[row.key] * 100)}%
-                </span>
-                <span className="font-mono tabular-nums">{Math.round(holding.signals[row.key])}</span>
-              </li>
-            ))}
+            {ROWS.map((row) => {
+              const raw = holding.signals[row.key];
+              const shown = Math.round(raw);
+              const weighted = raw * WEIGHTS[row.key];
+              return (
+                <li key={row.key} className="flex items-center justify-between gap-3 text-sm">
+                  <span className="text-slate">
+                    {row.label} · {Math.round(WEIGHTS[row.key] * 100)}%
+                  </span>
+                  <span className="shrink-0 font-mono tabular-nums">
+                    {shown}/100 <span className="text-slate">(+{weighted.toFixed(1)})</span>
+                  </span>
+                </li>
+              );
+            })}
           </ul>
           <CopyLine label="Token" value={holding.mint} />
           <p className="text-sm text-slate">{ready ? "Auto-Protect is live and ready." : "Auto-Protect stays simulated until the executor and Jupiter are both set."}</p>
@@ -196,16 +203,28 @@ function CopyLine({ label, value }: { label: string; value: string }) {
 }
 
 function Spark({ points, hot }: { points: number[]; hot: boolean }) {
-  const max = Math.max(...points, 1);
+  const series = points.filter((point) => Number.isFinite(point));
+  const min = series.length ? Math.min(...series) : 0;
+  const max = series.length ? Math.max(...series) : 0;
+  const relRange = max > 0 ? (max - min) / max : 0;
+  const flat = series.length === 0 || max <= 0;
+  const calm = !flat && relRange < 0.001;
+  const bars = flat ? [0, 0, 0, 0, 0, 0] : series;
   return (
-    <div className="flex h-14 items-end gap-1" aria-hidden>
-      {points.map((p, i) => (
-        <div
-          key={`${p}-${i}`}
-          className={`flex-1 rounded-sm ${hot ? "bg-red/80" : "bg-emerald/70"}`}
-          style={{ height: `${Math.max(8, (p / max) * 100)}%` }}
-        />
-      ))}
+    <div>
+      <p className="mb-1 text-[11px] text-slate">2h price (5m candles)</p>
+      <div className="flex h-14 items-end gap-1" aria-hidden>
+        {bars.map((point, index) => {
+          const height = flat ? 12 : calm ? 50 : Math.min(100, Math.max(18, 18 + ((point - min) / (max - min)) * 82));
+          return (
+            <div
+              key={`${point}-${index}`}
+              className={`flex-1 rounded-sm ${flat ? "bg-white/20" : hot ? "bg-red/80" : "bg-emerald/70"}`}
+              style={{ height: `${height}%` }}
+            />
+          );
+        })}
+      </div>
     </div>
   );
 }
