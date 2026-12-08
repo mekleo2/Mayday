@@ -239,20 +239,22 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
       if (stopped || document.visibilityState !== "visible") return;
       try {
         const next = await readWalletFingerprint(address);
-        if (stopped || walletRef.current !== address) return;
+        if (!next || stopped || walletRef.current !== address) return;
         const mints = new Set(next.mints);
         if (!baseline) {
           baseline = { fingerprint: next.fingerprint, mints };
           return;
         }
-        const added = next.mints.some((mint) => !baseline!.mints.has(mint));
-        const removed = [...baseline.mints].some((mint) => !mints.has(mint));
-        if (baseline.fingerprint === next.fingerprint && !added && !removed) return;
-        baseline = { fingerprint: next.fingerprint, mints };
+        const previous = baseline;
+        const added = next.mints.some((mint) => !previous.mints.has(mint));
+        const removed = [...previous.mints].some((mint) => !mints.has(mint));
+        if (previous.fingerprint === next.fingerprint && !added && !removed) return;
         const busy =
           [...balanceInflight.keys()].some((key) => key.startsWith(`${address}:`)) ||
           (phaseRef.current !== "idle" && phaseRef.current !== "done");
-        if (!busy) void pullBalances(address, true, true);
+        if (busy) return;
+        baseline = { fingerprint: next.fingerprint, mints };
+        void pullBalances(address, true, true);
         if (added || removed) {
           clearFollow();
           follow = window.setTimeout(() => {

@@ -232,7 +232,7 @@ export const scanWallet = createServerFn({ method: "POST" })
       const candidates = priced
         .filter((row) => row.valueUsd >= 0.5 || (row.rawAmount != null && row.rawAmount !== "0"))
         .sort((a, b) => b.valueUsd - a.valueUsd)
-        .slice(0, 8);
+        .slice(0, 12);
 
       if (candidates.length === 0) {
         return {

@@ -8,21 +8,21 @@ export type WalletFingerprint = {
 
 type RpcRow = { id?: number; result?: unknown; error?: unknown };
 
-async function rpcBatch(calls: { id: number; method: string; params: unknown[] }[]): Promise<RpcRow[]> {
+async function rpcBatch(calls: { id: number; method: string; params: unknown[] }[]): Promise<RpcRow[] | null> {
   const res = await fetch("/api/solana/rpc", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(calls.map((call) => ({ jsonrpc: "2.0", id: call.id, method: call.method, params: call.params }))),
   });
-  if (!res.ok) throw new Error("rpc");
-  const body = (await res.json()) as RpcRow | RpcRow[];
-  const rows = Array.isArray(body) ? body : [body];
-  if (rows.some((row) => row.error)) throw new Error("rpc");
-  return rows;
+  if (!res.ok) return null;
+  const body = (await res.json()) as RpcRow | RpcRow[] | null;
+  return Array.isArray(body) ? body : body ? [body] : null;
 }
 
-function resultOf(rows: RpcRow[], id: number) {
-  return rows.find((row) => row.id === id)?.result;
+function rowById(rows: RpcRow[], id: number) {
+  const row = rows.find((item) => item.id === id);
+  if (!row || row.error != null || !("result" in row)) return null;
+  return row;
 }
 
 function lamportsOf(result: unknown) {
@@ -46,7 +46,7 @@ function addAccounts(totals: Map<string, bigint>, result: unknown) {
 }
 
 /** Confirmed SOL plus non-zero SPL and Token-2022 balances, via the same-origin RPC proxy. */
-export async function readWalletFingerprint(owner: string): Promise<WalletFingerprint> {
+export async function readWalletFingerprint(owner: string): Promise<WalletFingerprint | null> {
   const confirmed = { commitment: "confirmed" };
   const rows = await rpcBatch([
     { id: 1, method: "getBalance", params: [owner, confirmed] },
@@ -61,10 +61,19 @@ export async function readWalletFingerprint(owner: string): Promise<WalletFinger
       params: [owner, { programId: TOKEN_2022 }, { encoding: "jsonParsed", commitment: "confirmed" }],
     },
   ]);
-  const totals = new Map<string, bigint>();
-  addAccounts(totals, resultOf(rows, 2));
-  addAccounts(totals, resultOf(rows, 3));
-  const mints = [...totals.keys()].sort();
-  const parts = [`SOL:${lamportsOf(resultOf(rows, 1))}`, ...mints.map((mint) => `${mint}:${totals.get(mint)!.toString()}`)];
-  return { fingerprint: parts.join("|"), mints };
+  if (!rows) return null;
+  const balance = rowById(rows, 1);
+  const classic = rowById(rows, 2);
+  const token2022 = rowById(rows, 3);
+  if (!balance || !classic || !token2022) return null;
+  try {
+    const totals = new Map<string, bigint>();
+    addAccounts(totals, classic.result);
+    addAccounts(totals, token2022.result);
+    const mints = [...totals.keys()].sort();
+    const parts = [`SOL:${lamportsOf(balance.result)}`, ...mints.map((mint) => `${mint}:${totals.get(mint)!.toString()}`)];
+    return { fingerprint: parts.join("|"), mints };
+  } catch {
+    return null;
+  }
 }
