@@ -22,6 +22,7 @@ import { deterministicTriage, toRequest } from "@/lib/seat/triage";
 import type { AutoPilotStatus } from "@/lib/seat/autopilot.types";
 import type { EjectPlan, FlightRecord, Holding, Receipt, TriageResult } from "@/lib/seat/types";
 import { scanWallet } from "@/lib/seat/wallet.functions";
+import { readWalletFingerprint } from "@/lib/seat/wallet-watcher";
 import { readWalletView, writeWalletView } from "@/lib/seat/wallet-session";
 
 type Phase = "idle" | "arming" | "slip1" | "slip3" | "slip5" | "signing" | "done";
@@ -53,6 +54,8 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
   const [usdcSafe, setUsdcSafe] = useState(false);
   const [coverOpen, setCoverOpen] = useState(false);
   const [phase, setPhase] = useState<Phase>("idle");
+  const phaseRef = useRef<Phase>("idle");
+  phaseRef.current = phase;
   const [receipt, setReceipt] = useState<Receipt | null>(null);
   const [armPicks, setArmPicks] = useState<Record<string, boolean>>({});
   const [armRoster, setArmRoster] = useState<Record<string, AutoPilotStatus>>({});
@@ -83,6 +86,7 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
   const [rwa, setRwa] = useState<RwaChanges>(() => archivedRwa());
   const [rwaLive, setRwaLive] = useState(false);
   const [scanning, setScanning] = useState(false);
+  const [manualRefresh, setManualRefresh] = useState(false);
   const [guardRefreshTick, setGuardRefreshTick] = useState(0);
   const [deltaBusy, setDeltaBusy] = useState(false);
   const [deltaNote, setDeltaNote] = useState<string | null>(null);
@@ -209,6 +213,88 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
     scanned.current = seat.publicKey;
     if (!cached) setWalletNote("Reading balances…");
     void pullBalances(seat.publicKey, Boolean(cached), true);
+  }, [seat.demo, seat.publicKey, pullBalances]);
+
+  useEffect(() => {
+    if (seat.demo || !seat.publicKey) return;
+    const address = seat.publicKey;
+    let stopped = false;
+    let baseline: { fingerprint: string; mints: Set<string> } | null = null;
+    let poll: number | null = null;
+    let follow: number | null = null;
+    let lastVisibleCheck = 0;
+
+    const clearFollow = () => {
+      if (follow == null) return;
+      window.clearTimeout(follow);
+      follow = null;
+    };
+    const stopPoll = () => {
+      if (poll == null) return;
+      window.clearInterval(poll);
+      poll = null;
+    };
+
+    async function tick() {
+      if (stopped || document.visibilityState !== "visible") return;
+      try {
+        const next = await readWalletFingerprint(address);
+        if (stopped || walletRef.current !== address) return;
+        const mints = new Set(next.mints);
+        if (!baseline) {
+          baseline = { fingerprint: next.fingerprint, mints };
+          return;
+        }
+        const added = next.mints.some((mint) => !baseline!.mints.has(mint));
+        const removed = [...baseline.mints].some((mint) => !mints.has(mint));
+        if (baseline.fingerprint === next.fingerprint && !added && !removed) return;
+        baseline = { fingerprint: next.fingerprint, mints };
+        const busy =
+          [...balanceInflight.keys()].some((key) => key.startsWith(`${address}:`)) ||
+          (phaseRef.current !== "idle" && phaseRef.current !== "done");
+        if (!busy) void pullBalances(address, true, true);
+        if (added || removed) {
+          clearFollow();
+          follow = window.setTimeout(() => {
+            follow = null;
+            if (stopped || walletRef.current !== address) return;
+            void pullBalances(address, true, true);
+          }, 12_000);
+        }
+      } catch {
+        // A missed poll is retried on the next interval.
+      }
+    }
+
+    function start() {
+      if (document.visibilityState !== "visible") return;
+      void tick();
+      if (poll == null) poll = window.setInterval(() => void tick(), 8_000);
+    }
+
+    function onVisibility() {
+      if (document.visibilityState !== "visible") {
+        stopPoll();
+        return;
+      }
+      const now = Date.now();
+      if (now - lastVisibleCheck < 5_000) {
+        if (poll == null) poll = window.setInterval(() => void tick(), 8_000);
+        return;
+      }
+      lastVisibleCheck = now;
+      stopPoll();
+      start();
+    }
+
+    start();
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      stopped = true;
+      document.removeEventListener("visibilitychange", onVisibility);
+      stopPoll();
+      clearFollow();
+    };
   }, [seat.demo, seat.publicKey, pullBalances]);
 
   const tape = useMemo(() => {
@@ -572,6 +658,12 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
           picked={armPicks}
           watched={armRoster}
           live={Boolean(liveHoldings)}
+          refreshing={manualRefresh}
+          onRefresh={() => {
+            if (!seat.publicKey || seat.demo || manualRefresh) return;
+            setManualRefresh(true);
+            void pullBalances(seat.publicKey, true, true).finally(() => setManualRefresh(false));
+          }}
           onSelect={setSelectedId}
           onToggleArm={(mint) => setArmPicks((prev) => ({ ...prev, [mint]: !prev[mint] }))}
         />

@@ -32,6 +32,8 @@ export function RiskRadar({
   picked,
   watched,
   live,
+  refreshing,
+  onRefresh,
   onSelect,
   onToggleArm,
 }: {
@@ -40,6 +42,8 @@ export function RiskRadar({
   picked: Record<string, boolean>;
   watched: Record<string, AutoPilotStatus>;
   live: boolean;
+  refreshing?: boolean;
+  onRefresh?: () => void;
   onSelect: (id: string) => void;
   onToggleArm: (mint: string) => void;
 }) {
@@ -48,7 +52,30 @@ export function RiskRadar({
       <div className="px-4 py-4 sm:px-5">
         <div className="flex items-center justify-between gap-3">
           <h2 className="text-base font-semibold">Your tokens</h2>
-          <span className="text-xs text-slate">{live ? "Live prices" : "Demo prices"} · {holdings.length} tokens</span>
+          <span className="flex items-center gap-2 text-xs text-slate">
+            <span>{live ? "Live prices" : "Demo prices"} · {holdings.length} tokens</span>
+            {live && onRefresh && (
+              <button
+                type="button"
+                onClick={onRefresh}
+                disabled={refreshing}
+                aria-label="Refresh balances"
+                className="inline-flex items-center gap-1 text-slate disabled:opacity-60"
+              >
+                <svg viewBox="0 0 16 16" className={`size-3 ${refreshing ? "animate-spin" : ""}`} aria-hidden>
+                  <path
+                    d="M13.5 8a5.5 5.5 0 0 1-9.4 3.9M2.5 8a5.5 5.5 0 0 1 9.4-3.9"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.4"
+                    strokeLinecap="round"
+                  />
+                  <path d="M12.2 2.8v2.6H9.6M3.8 13.2v-2.6H6.4" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+                Refresh
+              </button>
+            )}
+          </span>
         </div>
         <p className="mt-1 text-xs text-slate">Select tokens, then Protect selected.</p>
       </div>

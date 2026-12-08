@@ -2,6 +2,8 @@ import { createFileRoute } from "@tanstack/react-router";
 import { rpcUrl } from "@/lib/seat/token-balance";
 
 const ALLOWED = new Set([
+  "getBalance",
+  "getTokenAccountsByOwner",
   "getAccountInfo",
   "getMultipleAccounts",
   "getTokenAccountBalance",
