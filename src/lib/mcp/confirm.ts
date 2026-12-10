@@ -1,4 +1,4 @@
-import { armAutoPilotGuard, disarmAutoPilotGuard } from "@/lib/seat/autopilot";
+import { armAutoPilotGuard, disarmAutoPilotGuard, verifySplSignature } from "@/lib/seat/autopilot";
 import { rpcUrl } from "@/lib/seat/token-balance";
 import { guardId, listWalletGuards } from "@/lib/mcp/guards";
 import { verifyIntentToken } from "@/lib/mcp/intents";
@@ -53,12 +53,12 @@ export async function confirmIntent(intentId: string, signature: string) {
   }
   const tx = (await rpc("getTransaction", [
     signature,
-    { commitment: "finalized", maxSupportedTransactionVersion: 0, encoding: "jsonParsed" },
+    { commitment: "confirmed", maxSupportedTransactionVersion: 1, encoding: "jsonParsed" },
   ])) as {
     meta?: { err?: unknown };
     transaction?: { message?: { accountKeys?: ({ pubkey?: string; signer?: boolean } | string)[] } };
   } | null;
-  if (!tx) return { error: "Transaction is not finalized yet. Wait and retry." };
+  if (!tx) return { error: "Transaction is not confirmed yet. Wait and retry." };
   if (tx.meta?.err) return { error: "The transaction failed on-chain." };
   const keys = tx.transaction?.message?.accountKeys ?? [];
   const signedByWallet = keys.some((key) => {
@@ -68,8 +68,8 @@ export async function confirmIntent(intentId: string, signature: string) {
   if (!signedByWallet) return { error: "The intent wallet did not sign this transaction." };
 
   const [classic, token2022] = await Promise.all([
-    rpc("getTokenAccountsByOwner", [intent.wallet, { programId: "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA" }, { encoding: "jsonParsed", commitment: "finalized" }]),
-    rpc("getTokenAccountsByOwner", [intent.wallet, { programId: "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb" }, { encoding: "jsonParsed", commitment: "finalized" }]),
+    rpc("getTokenAccountsByOwner", [intent.wallet, { programId: "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA" }, { encoding: "jsonParsed", commitment: "confirmed" }]),
+    rpc("getTokenAccountsByOwner", [intent.wallet, { programId: "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb" }, { encoding: "jsonParsed", commitment: "confirmed" }]),
   ]);
   const accounts = [
     ...accountsOf(classic, "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"),
@@ -102,7 +102,7 @@ export async function confirmIntent(intentId: string, signature: string) {
         holding: token ?? { mint, symbol, name: symbol, liquidityUsd: 0 },
         demo: false,
         approveSignature: signature,
-        previousNonce: existing?.drillNonce ?? "",
+        previousNonce: "",
       });
       armed.push(result.guard);
     }
@@ -121,6 +121,17 @@ export async function confirmIntent(intentId: string, signature: string) {
     if (delegateStillSet(account, executor)) return { error: `Delegate is still set for ${mint}.` };
     const existing = guards.find((row) => row.mint === mint);
     if (!existing) return { error: `No guard found for ${mint}.` };
+    try {
+      await verifySplSignature({
+        signature,
+        wallet: intent.wallet,
+        mint,
+        ata: existing.userInputAta,
+        kind: "revoke",
+      });
+    } catch (err) {
+      return { error: err instanceof Error ? err.message : "Revoke could not be verified." };
+    }
     const result = await disarmAutoPilotGuard({
       id: guardId(intent.wallet, mint),
       walletAddress: intent.wallet,

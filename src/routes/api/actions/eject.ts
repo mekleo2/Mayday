@@ -15,12 +15,17 @@ const headers = {
   "X-Blockchain-Ids": "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
 };
 
+function blinkSymbol(value: string | null) {
+  const clean = (value ?? "").trim();
+  return /^[A-Za-z0-9._-]{1,16}$/.test(clean) ? clean : "TOKEN";
+}
+
 function readQuery(url: URL): BlinkQuery {
   const padRaw = url.searchParams.get("pad") ?? "USDC";
   const pad = (PADS.includes(padRaw as Pad) ? padRaw : "USDC") as Pad;
   return {
     id: url.searchParams.get("id") ?? "ej-demo",
-    token: url.searchParams.get("token") ?? "TOKEN",
+    token: blinkSymbol(url.searchParams.get("token")),
     saved: Number(url.searchParams.get("saved") ?? 0) || 0,
     pad,
     score: Number(url.searchParams.get("score") ?? 0) || 0,

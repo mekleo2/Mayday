@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { allow, clientIp } from "@/lib/seat/rate-limit";
 import { rpcUrl } from "@/lib/seat/token-balance";
 
 const ALLOWED = new Set([
@@ -27,6 +28,11 @@ function allowed(body: unknown) {
   });
 }
 
+function methodsOf(body: unknown) {
+  const rows = Array.isArray(body) ? body : [body];
+  return rows.map((row) => String((row as { method?: unknown } | null)?.method ?? ""));
+}
+
 export const Route = createFileRoute("/api/solana/rpc")({
   server: {
     handlers: {
@@ -37,6 +43,18 @@ export const Route = createFileRoute("/api/solana/rpc")({
           return Response.json(
             { jsonrpc: "2.0", id, error: { code: -32601, message: "Method not allowed." } },
             { status: 400, headers: { "cache-control": "no-store" } },
+          );
+        }
+        const ip = clientIp(request);
+        const methods = methodsOf(body);
+        const sends = methods.filter((method) => method === "sendTransaction").length;
+        if (
+          !allow("solana-rpc", ip, 360, 60_000, methods.length) ||
+          (sends > 0 && !allow("solana-send", ip, 24, 60_000, sends))
+        ) {
+          return Response.json(
+            { jsonrpc: "2.0", id, error: { code: -32429, message: "Too many RPC requests. Wait a minute and try again." } },
+            { status: 429, headers: { "cache-control": "no-store", "retry-after": "60" } },
           );
         }
         try {

@@ -245,6 +245,7 @@ export function AutoPilotCard({
       let approvedRawAmount = holding.rawAmount && /^\d+$/.test(holding.rawAmount) ? holding.rawAmount : "1000000";
       let approveSignature: string | null = null;
       let resumed = false;
+      const previous = guard ? sessionStorage.getItem(nonceKey(guard.id)) ?? "" : "";
       if (!demo) {
         if (!board.executorPublicKey) throw new Error("Set the executor public key before arming a live wallet.");
         const lib = await import("@/lib/seat/delegate");
@@ -253,7 +254,7 @@ export function AutoPilotCard({
           mint: holding.mint,
           delegate: board.executorPublicKey,
         });
-        if (existing) {
+        if (existing && previous) {
           resumed = true;
           decimals = existing.decimals;
           tokenProgramId = existing.tokenProgramId;
@@ -273,7 +274,6 @@ export function AutoPilotCard({
           approvedRawAmount = built.approvedRawAmount;
         }
       }
-      const previous = guard ? sessionStorage.getItem(nonceKey(guard.id)) ?? "" : "";
       const armedGuard = await armAutoPilot({
         data: {
           walletAddress: wallet,

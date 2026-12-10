@@ -1,4 +1,5 @@
 import { createServerFn } from "@tanstack/react-start";
+import { limitCurrentRequest } from "@/lib/seat/rate-limit";
 import {
   CG,
   CoinGeckoRateLimitError,
@@ -443,6 +444,7 @@ export const scanWallet = createServerFn({ method: "POST" })
     };
   })
   .handler(async ({ data }): Promise<WalletScan> => {
+    await limitCurrentRequest(data.part === "full" ? "scan-full" : "scan-light", data.part === "full" ? 8 : 60, 60_000);
     if (!process.env.COINGECKO_API_KEY?.trim()) {
       return archived("CoinGecko key is not configured. Archived demo tape.");
     }

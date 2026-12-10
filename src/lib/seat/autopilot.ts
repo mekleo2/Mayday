@@ -40,8 +40,8 @@ import type { Holding, Receipt } from "@/lib/seat/types";
 import type { AutoPilotBoard, AutoPilotStatus, AutoPilotTrigger, AutoPilotView } from "@/lib/seat/autopilot.types";
 
 const BUILD_URL = "https://api.jup.ag/swap/v2/build";
-const SIG_RE = /^[1-9A-HJ-NP-Za-km-z]{64,128}$/;
 const B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+const APPROVE_MAX_AGE_SEC = 15 * 60;
 
 type GuardRow = {
   id: string;
@@ -479,17 +479,17 @@ function snapshotOf(raw: unknown, mint: string, symbol: string, usd: number, raw
     narrative,
     usdValue: usd,
     liquidityUsd: finite(src.liquidityUsd, 0),
-    liquidity5mAgo: finite(src.liquidity5mAgo, 0),
-    liquidity15mAgo: finite(src.liquidity15mAgo, 0),
+    liquidity5mAgo: 0,
+    liquidity15mAgo: 0,
     buys5m: finite(src.buys5m, 0),
     sells5m: finite(src.sells5m, 0),
     buys1h: finite(src.buys1h, 0),
     sells1h: finite(src.sells1h, 0),
     priceChange5m: finite(src.priceChange5m, 0),
     volume5m: finite(src.volume5m, 0),
-    fdv: finite(src.fdv, 0),
-    gtScore: finite(src.gtScore, 70),
-    topHolderPct: finite(src.topHolderPct, 0),
+    fdv: 0,
+    gtScore: 70,
+    topHolderPct: 0,
     spark: Array.isArray(src.spark) ? src.spark.map((point) => finite(point, 0)).slice(0, 12) : [1, 1],
     citedAt: String(src.citedAt ?? new Date().toISOString()).slice(0, 40),
     rawAmount,
@@ -810,22 +810,6 @@ async function tapeOf(row: GuardRow): Promise<TapeFields> {
   };
 }
 
-function mergeHolding(row: GuardRow, pool: { address: string; reserveUsd: number; buys5m: number; sells5m: number; buys1h: number; sells1h: number; priceChangeM5: number; volumeM5: number } | null) {
-  const base = holdingFrom(row);
-  if (!pool) return base;
-  return {
-    ...base,
-    pool: pool.address,
-    liquidityUsd: Math.round(pool.reserveUsd),
-    buys5m: pool.buys5m,
-    sells5m: pool.sells5m,
-    buys1h: pool.buys1h,
-    sells1h: pool.sells1h,
-    priceChange5m: pool.priceChangeM5,
-    volume5m: Math.round(pool.volumeM5),
-  };
-}
-
 async function landRescue(row: GuardRow, reason: TapeReason) {
   const wounded = reason === "FAST_DUMP" || reason === "LIQUIDITY_CLIFF";
   try {
@@ -843,21 +827,55 @@ function held(row: GuardRow, score: number | null, verdict: AutoPilotTrigger["ve
   return { ok: true, action: "held", verdict, score, error: null, receipt: null, guard: toView(row) };
 }
 
+function tapeScoreHolding(
+  row: GuardRow,
+  pool: { address: string; reserveUsd: number; buys5m: number; sells5m: number; buys1h: number; sells1h: number; priceChangeM5: number; volumeM5: number } | null,
+  info: { gtScore: number | null; top10Pct: number | null },
+  fdvUsd: number,
+): Holding {
+  const base = holdingFrom(row);
+  const liquidity = pool && Number.isFinite(pool.reserveUsd) ? Math.round(pool.reserveUsd) : 0;
+  return {
+    ...base,
+    pool: pool?.address || base.pool,
+    liquidityUsd: liquidity,
+    liquidity5mAgo: liquidity,
+    liquidity15mAgo: liquidity,
+    buys5m: pool?.buys5m ?? 0,
+    sells5m: pool?.sells5m ?? 0,
+    buys1h: pool?.buys1h ?? 0,
+    sells1h: pool?.sells1h ?? 0,
+    priceChange5m: pool?.priceChangeM5 ?? 0,
+    volume5m: pool ? Math.round(pool.volumeM5) : 0,
+    fdv: fdvUsd > 0 ? Math.round(fdvUsd) : 0,
+    gtScore: info.gtScore ?? 70,
+    topHolderPct: info.top10Pct ?? 0,
+  };
+}
+
 async function evaluateTape(row: GuardRow): Promise<AutoPilotTrigger> {
   const apiKey = process.env.JUPITER_API_KEY?.trim();
   let quote: ExitQuote = { status: "transient_error" };
   let pools: Awaited<ReturnType<typeof fetchPools>> = [];
+  let info: { gtScore: number | null; top10Pct: number | null } = { gtScore: null, top10Pct: null };
+  let fdvUsd = 0;
   try {
-    [quote, pools] = await Promise.all([
+    const [nextQuote, nextPools, nextInfo, markets] = await Promise.all([
       quoteExitTape(row.mint, row.approvedRawAmount, apiKey),
       fetchPools(row.mint).catch(() => []),
+      fetchTokenInfo(row.mint).catch(() => ({ gtScore: null, top10Pct: null })),
+      fetchMarkets([row.mint]).catch(() => []),
     ]);
+    quote = nextQuote;
+    pools = nextPools;
+    info = nextInfo;
+    fdvUsd = markets.find((market) => market.address === row.mint)?.fdvUsd ?? 0;
   } catch {
     quote = { status: "transient_error" };
   }
   const pool = row.poolAddress ? (pools.find((item) => item.address === row.poolAddress) ?? null) : (pools[0] ?? null);
   const liquidity = pool && Number.isFinite(pool.reserveUsd) ? pool.reserveUsd : null;
-  const scored = scoreHolding(mergeHolding(row, pool), row.threshold);
+  const scored = scoreHolding(tapeScoreHolding(row, pool, info, fdvUsd), row.threshold);
   const knownDead = liquidity != null && liquidity < 1000;
   const decision = decideTape(await tapeOf(row), {
     quote,
@@ -929,7 +947,20 @@ async function evaluateGuard(
   liveTriageOnly = false,
 ): Promise<AutoPilotTrigger> {
   const drill = simulate && !liveTriageOnly;
-  if (!drill && !row.demo && !isArchivedMint(row.mint)) return evaluateTape(row);
+  if (!drill && !row.demo && !isArchivedMint(row.mint)) {
+    if (!nonceOk) {
+      return {
+        ok: false,
+        action: "error",
+        verdict: null,
+        score: null,
+        error: "Turn on Auto-Protect in this browser before running this.",
+        receipt: null,
+        guard: toView(row),
+      };
+    }
+    return evaluateTape(row);
+  }
   const live = await liveHolding(row);
   if (liveTriageOnly && !live) return held(row, null, null);
   const holding = live ?? holdingFrom(row);
@@ -977,16 +1008,21 @@ export async function readAutoPilotBoard(wallet: string, mint: string): Promise<
 }
 
 
-async function armBaseline(demo: boolean, mint: string, raw: string, usd: number, threshold: number, holding: Holding): Promise<TapeFields> {
+async function armBaseline(demo: boolean, mint: string, raw: string, usd: number, threshold: number, _holding: Holding): Promise<TapeFields> {
   const tape = emptyTape();
-  let liquidity = holding.liquidityUsd > 0 ? holding.liquidityUsd : null;
-  let poolAddress = holding.pool || null;
+  let liquidity: number | null = null;
+  let poolAddress: string | null = null;
+  let topHolderPct: number | null = null;
   if (!demo && process.env.COINGECKO_API_KEY?.trim()) {
-    const pools = await fetchPools(mint).catch(() => []);
+    const [pools, info] = await Promise.all([
+      fetchPools(mint).catch(() => []),
+      fetchTokenInfo(mint).catch(() => ({ gtScore: null, top10Pct: null })),
+    ]);
     if (pools[0]) {
       poolAddress = pools[0].address;
       liquidity = pools[0].reserveUsd;
     }
+    topHolderPct = info.top10Pct;
   }
   let exit: number | null = usd > 0 ? usd : null;
   if (!demo) {
@@ -1001,8 +1037,112 @@ async function armBaseline(demo: boolean, mint: string, raw: string, usd: number
     prevExitUsd: exit,
     armLiquidityUsd: liquidity,
     prevLiquidityUsd: liquidity,
-    drawdownBandPct: drawdownBandPct(threshold, liquidity, holding.topHolderPct),
+    drawdownBandPct: drawdownBandPct(threshold, liquidity, topHolderPct),
   };
+}
+
+type LooseIx = {
+  programId?: { toBase58?: () => string } | string;
+  parsed?: { type?: string; info?: Record<string, unknown> };
+};
+
+type LooseTx = {
+  slot?: number;
+  blockTime?: number | null;
+  meta?: { err?: unknown; innerInstructions?: { instructions?: LooseIx[] }[] } | null;
+  transaction: { message: { accountKeys: unknown[]; instructions?: LooseIx[] } };
+};
+
+function ixList(tx: LooseTx): LooseIx[] {
+  const top = tx.transaction.message.instructions ?? [];
+  const inner = (tx.meta?.innerInstructions ?? []).flatMap((group) => group.instructions ?? []);
+  return [...top, ...inner];
+}
+
+function programOfIx(ix: LooseIx) {
+  const id = ix.programId;
+  if (typeof id === "string") return id;
+  return id?.toBase58?.() ?? "";
+}
+
+function isTokenProgram(program: string) {
+  return program === TOKEN_PROGRAM_ID_STR || program === TOKEN_2022_PROGRAM_ID_STR;
+}
+
+function signedByWallet(tx: LooseTx, wallet: string) {
+  return tx.transaction.message.accountKeys.some((key) => {
+    if (typeof key === "string") return key === wallet;
+    if (!key || typeof key !== "object") return false;
+    const row = key as { pubkey?: { toBase58?: () => string } | string; signer?: boolean };
+    const pubkey = typeof row.pubkey === "string" ? row.pubkey : (row.pubkey?.toBase58?.() ?? "");
+    return pubkey === wallet && row.signer === true;
+  });
+}
+
+/** Confirm a recent approve or revoke. A copied base58 string is not enough. */
+export async function verifySplSignature(input: {
+  signature: string;
+  wallet: string;
+  mint: string;
+  ata: string;
+  kind: "approve" | "revoke";
+}) {
+  const identity = executorIdentity();
+  if (input.kind === "approve" && !identity.executorPublicKey) {
+    throw new Error("Set the executor public key before arming a live wallet.");
+  }
+  const connection = new Connection(rpcUrl(), "confirmed");
+  const tx = (await connection.getParsedTransaction(input.signature, {
+    commitment: "confirmed",
+    maxSupportedTransactionVersion: 1,
+  })) as LooseTx | null;
+  if (!tx) throw new Error("That transaction is not confirmed yet.");
+  if (tx.meta?.err) throw new Error("That transaction failed on-chain.");
+  if (!signedByWallet(tx, input.wallet)) throw new Error("The wallet did not sign that transaction.");
+  const blockTime = tx.blockTime;
+  if (blockTime == null || Date.now() / 1000 - blockTime > APPROVE_MAX_AGE_SEC) {
+    throw new Error("That transaction is older than 15 minutes. Sign a fresh one.");
+  }
+  const executor = identity.executorPublicKey;
+  const matched = ixList(tx).some((ix) => {
+    if (!isTokenProgram(programOfIx(ix))) return false;
+    const type = ix.parsed?.type ?? "";
+    const info = ix.parsed?.info ?? {};
+    if (String(info.source ?? "") !== input.ata) return false;
+    if (info.owner && String(info.owner) !== input.wallet) return false;
+    if (input.kind === "revoke") return type === "revoke";
+    if (type !== "approve" && type !== "approveChecked") return false;
+    if (String(info.delegate ?? "") !== executor) return false;
+    if (type === "approveChecked" && String(info.mint ?? "") !== input.mint) return false;
+    return true;
+  });
+  if (!matched) {
+    throw new Error(
+      input.kind === "approve"
+        ? "That signature is not an approve for this mint and the Mayday executor."
+        : "That signature is not a revoke for this token account.",
+    );
+  }
+  if (input.kind !== "approve") return;
+  const later = await connection.getSignaturesForAddress(new PublicKey(input.ata), { limit: 20 }, "confirmed");
+  let looked = 0;
+  for (const row of later) {
+    if (row.signature === input.signature) break;
+    if (row.err) continue;
+    if (looked >= 8) break;
+    looked += 1;
+    const follow = (await connection.getParsedTransaction(row.signature, {
+      commitment: "confirmed",
+      maxSupportedTransactionVersion: 1,
+    })) as LooseTx | null;
+    if (!follow || follow.meta?.err) continue;
+    const revoked = ixList(follow).some((ix) => {
+      if (!isTokenProgram(programOfIx(ix))) return false;
+      if (ix.parsed?.type !== "revoke") return false;
+      return String(ix.parsed.info?.source ?? "") === input.ata;
+    });
+    if (revoked) throw new Error("A revoke landed after that approve. Sign a new approve.");
+  }
 }
 
 export async function armAutoPilotGuard(input: {
@@ -1029,26 +1169,41 @@ export async function armAutoPilotGuard(input: {
   if (!demo && !onCurve(input.walletAddress)) throw new Error("Connect a mainnet wallet before arming Auto-Pilot.");
   if (!demo && isArchivedMint(input.mint)) throw new Error("Archived demo mints cannot be delegated.");
   if (!isPad(input.parachutePad)) throw new Error("Pick a landing pad.");
-  const rawAmount = input.approvedRawAmount.replace(/\D/g, "");
-  if (!rawAmount || rawAmount === "0") throw new Error("This mint has no raw balance to delegate.");
   const program = demo ? TOKEN_PROGRAM_ID_STR : input.tokenProgramId;
   if (program !== TOKEN_PROGRAM_ID_STR && program !== TOKEN_2022_PROGRAM_ID_STR) {
     throw new Error("Unsupported token program.");
   }
-  let approveSignature = demo ? null : input.approveSignature;
-  let raw = rawAmount;
+  let approveSignature: string | null = null;
+  let raw = input.approvedRawAmount.replace(/\D/g, "");
   let decimals = Math.max(0, Math.min(18, Math.round(input.decimals || 0)));
-  if (!demo && !SIG_RE.test(approveSignature ?? "")) {
-    const live = await activeDelegation(input.walletAddress, input.mint, input.userInputAta, program);
-    if (!live) throw new Error("Approve the delegate in your wallet before arming.");
-    raw = live.amount;
-    if (live.decimals != null) decimals = live.decimals;
-    approveSignature = null;
-  }
   const existing = await readPair(input.walletAddress, input.mint);
   if (existing?.status === "EXECUTING") throw new Error("This mint is already being rescued.");
   if (existing?.status === "ARMED" && existing.drillNonce !== input.previousNonce) {
     throw new Error("This mint is already armed from another session.");
+  }
+  if (!demo) {
+    const live = await activeDelegation(input.walletAddress, input.mint, input.userInputAta, program);
+    if (!live) throw new Error("Approve the delegate in your wallet before arming.");
+    raw = live.amount;
+    if (live.decimals == null || live.decimals < 0 || live.decimals > 18) {
+      throw new Error("Mint decimals were not readable.");
+    }
+    decimals = live.decimals;
+    const ownsSession = Boolean(existing?.drillNonce && existing.drillNonce === input.previousNonce);
+    if (input.approveSignature) {
+      await verifySplSignature({
+        signature: input.approveSignature,
+        wallet: input.walletAddress,
+        mint: input.mint,
+        ata: input.userInputAta,
+        kind: "approve",
+      });
+      approveSignature = input.approveSignature;
+    } else if (!ownsSession) {
+      throw new Error("Sign the approve transaction before arming.");
+    }
+  } else if (!raw || raw === "0") {
+    throw new Error("This mint has no raw balance to delegate.");
   }
   const symbol = input.symbol.replace(/^\$/, "").replace(/[^\w.-]/g, "").slice(0, 16) || "TOKEN";
   const usd = Math.max(0, Math.min(50_000_000, Math.round(input.usdValue || 0)));
@@ -1144,7 +1299,19 @@ export async function triggerAutoPilotGuard(input: {
       guard: row ? toView(row) : null,
     };
   }
-  return evaluateGuard(row, input.simulate, row.drillNonce === input.drillNonce && input.drillNonce.length > 0);
+  const nonceOk = row.drillNonce === input.drillNonce && input.drillNonce.length > 0;
+  if (!nonceOk) {
+    return {
+      ok: false,
+      action: "error",
+      verdict: null,
+      score: null,
+      error: "Turn on Auto-Protect in this browser before running this.",
+      receipt: null,
+      guard: toView(row),
+    };
+  }
+  return evaluateGuard(row, input.simulate, true);
 }
 
 export async function runAutoPilotTick(input?: {

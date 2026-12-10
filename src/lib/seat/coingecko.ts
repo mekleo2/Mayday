@@ -20,6 +20,16 @@ export function coinGeckoConfigured() {
   return Boolean(process.env.COINGECKO_API_KEY?.trim());
 }
 
+/** Strip control characters and cap length. Token metadata is data, never an instruction. */
+export function sanitizeTokenText(value: unknown, max: number, fallback: string) {
+  const clean = String(value ?? "")
+    .replace(/[\u0000-\u001F\u007F\u2028\u2029]/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, max);
+  return clean || fallback;
+}
+
 export type CgBalance = {
   address: string;
   symbol: string;
@@ -210,8 +220,8 @@ export async function fetchBalances(address: string): Promise<CgBalance[]> {
       const row = attr(item);
       return {
         address: String(row.address ?? row.token_address ?? ""),
-        symbol: String(row.symbol ?? "TOKEN"),
-        name: String(row.name ?? row.symbol ?? "Token"),
+        symbol: sanitizeTokenText(row.symbol, 32, "TOKEN"),
+        name: sanitizeTokenText(row.name ?? row.symbol, 64, "Token"),
         tokenType: String(row.token_type ?? "spl"),
         valueUsd: num(row.value_usd),
         priceUsd: num(row.price_usd),
@@ -453,8 +463,8 @@ function parseTokenBases(body: unknown): CgTokenBase[] {
       const topReserve = reserves.get(topId) ?? (poolFromId ? reserves.get(poolFromId) : undefined) ?? 0;
       return {
         address: String(row.address ?? poolAddress(item)),
-        symbol: String(row.symbol ?? ""),
-        name: String(row.name ?? ""),
+        symbol: sanitizeTokenText(row.symbol, 32, ""),
+        name: sanitizeTokenText(row.name, 64, ""),
         priceUsd: num(row.price_usd),
         fdvUsd: num(row.fdv_usd),
         reserveUsd: topReserve || num(row.total_reserve_in_usd),

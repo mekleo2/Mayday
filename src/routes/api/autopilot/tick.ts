@@ -21,17 +21,15 @@ function bearerMatches(request: Request) {
   return request.headers.get("authorization") === `Bearer ${secret}`;
 }
 
-function denyGet(request: Request) {
+function deny(request: Request) {
   const secret = cronSecret();
-  const production = process.env.NODE_ENV === "production";
-  if (production) {
-    if (!secret || !bearerMatches(request)) {
-      return Response.json({ ok: false, error: "Unauthorized." }, { status: 401, headers });
-    }
-    return null;
+  if (!secret) {
+    return Response.json({ ok: false, error: "CRON_SECRET is not configured." }, { status: 503, headers });
   }
-  if (!secret || bearerMatches(request)) return null;
-  return Response.json({ ok: false, error: "Unauthorized." }, { status: 401, headers });
+  if (!bearerMatches(request)) {
+    return Response.json({ ok: false, error: "Unauthorized." }, { status: 401, headers });
+  }
+  return null;
 }
 
 function wantsForce(body: { force?: unknown; simulate?: unknown }) {
@@ -119,7 +117,7 @@ export const Route = createFileRoute("/api/autopilot/tick")({
   server: {
     handlers: {
       GET: async ({ request }) => {
-        const denied = denyGet(request);
+        const denied = deny(request);
         if (denied) return denied;
         const single = new URL(request.url).searchParams.get("single") === "1";
         try {
@@ -130,6 +128,8 @@ export const Route = createFileRoute("/api/autopilot/tick")({
         }
       },
       POST: async ({ request }) => {
+        const denied = deny(request);
+        if (denied) return denied;
         const body = (await request.json().catch(() => ({}))) as {
           id?: unknown;
           force?: unknown;
@@ -138,12 +138,11 @@ export const Route = createFileRoute("/api/autopilot/tick")({
         if (body.id !== undefined && (typeof body.id !== "string" || !/^ap-[A-Za-z0-9-]{4,40}$/.test(body.id))) {
           return Response.json({ ok: false, error: "Invalid guard id." }, { status: 400, headers });
         }
-        const authorized = bearerMatches(request);
         return tick({
           id: typeof body.id === "string" ? body.id : undefined,
           force: wantsForce(body),
-          forceAuthorized: authorized,
-          strictLive: !authorized,
+          forceAuthorized: true,
+          strictLive: false,
         });
       },
     },
