@@ -270,15 +270,30 @@ export async function fetchTrades(address: string): Promise<CgTrade[]> {
     .filter((row): row is CgTrade => Boolean(row && row.token));
 }
 
+/** Missing or non-finite reserves are not $0. A real numeric zero stays. */
+function finiteReserve(value: unknown): number | null {
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!trimmed) return null;
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed) || parsed < 0) return null;
+    return parsed;
+  }
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return null;
+  return value;
+}
+
 function parsePools(body: unknown): CgPool[] {
   return listOf(body)
-    .map((item) => {
+    .flatMap((item) => {
       const row = attr(item);
+      const reserveUsd = finiteReserve(row.reserve_in_usd);
+      if (reserveUsd == null) return [];
       const volume = asRecord(row.volume_usd);
       const change = asRecord(row.price_change_percentage);
-      return {
+      const pool = {
         address: poolAddress(item),
-        reserveUsd: num(row.reserve_in_usd),
+        reserveUsd,
         volumeM5: num(volume?.m5),
         priceChangeM5: num(change?.m5),
         buys5m: txCount(row.transactions, "m5", "buys"),
@@ -286,8 +301,8 @@ function parsePools(body: unknown): CgPool[] {
         buys1h: txCount(row.transactions, "h1", "buys"),
         sells1h: txCount(row.transactions, "h1", "sells"),
       };
-    })
-    .filter((row) => row.address.length > 20);
+      return pool.address.length > 20 ? [pool] : [];
+    });
 }
 
 async function loadPools(mint: string): Promise<CgPool[]> {
