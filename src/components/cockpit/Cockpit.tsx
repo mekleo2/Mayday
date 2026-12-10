@@ -4,6 +4,7 @@ import { AutoPilotCard } from "@/components/cockpit/AutoPilotCard";
 import { CockpitHeader } from "@/components/cockpit/CockpitHeader";
 import { EjectorSwitch } from "@/components/cockpit/EjectorSwitch";
 import { b64ToBytes, bytesToB64, money, wait } from "@/components/cockpit/format";
+import { useHoldingEnrichment } from "@/components/cockpit/enrich-queue";
 import { PilotFlightRecord, ScanMark } from "@/components/cockpit/PilotFlightRecord";
 import { RiskRadar } from "@/components/cockpit/RiskRadar";
 import { ThreatBrief } from "@/components/cockpit/ThreatBrief";
@@ -38,6 +39,22 @@ function rememberView(address: string, patch: { holdings?: Holding[]; flight?: F
     flight: patch.flight ?? current?.flight ?? previewFlightRecord(),
     rwa: patch.rwa ?? current?.rwa ?? archivedRwa(),
     rwaLive: patch.rwaLive ?? current?.rwaLive ?? false,
+  });
+}
+
+function mergeHoldings(prev: Holding[] | null, incoming: Holding[]): Holding[] {
+  if (!prev || prev.length === 0) return incoming;
+  const prior = new Map(prev.map((row) => [row.mint, row]));
+  return incoming.map((row) => {
+    const old = prior.get(row.mint);
+    if (!old || old.enriched === false) return row;
+    return {
+      ...old,
+      usdValue: row.usdValue,
+      rawAmount: row.rawAmount ?? old.rawAmount,
+      priceUsd: row.priceUsd ?? old.priceUsd,
+      uiAmount: row.uiAmount ?? old.uiAmount,
+    };
   });
 }
 
@@ -100,12 +117,15 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
   const [rwaLive, setRwaLive] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [manualRefresh, setManualRefresh] = useState(false);
+  const [tokenQuery, setTokenQuery] = useState("");
+  const [hideDust, setHideDust] = useState(true);
   const [guardRefreshTick, setGuardRefreshTick] = useState(0);
   const [deltaBusy, setDeltaBusy] = useState(false);
   const [deltaNote, setDeltaNote] = useState<string | null>(null);
   const scanned = useRef<string | null>(null);
   const walletRef = useRef<string | null>(null);
   walletRef.current = seat.demo ? null : seat.publicKey;
+  const holdingsRef = useRef<Holding[] | null>(null);
   const balanceTimer = useRef<number | null>(null);
 
   const pullBalances = useCallback(async (address: string, keepSelection: boolean, fresh = false, signature = "") => {
@@ -120,11 +140,17 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
           setRwa(scan.rwa);
           setRwaLive(scan.rwaLive);
           if (scan.live && scan.holdings.length > 0) {
-            setLiveHoldings(scan.holdings);
+            let merged: Holding[] = scan.holdings;
+            setLiveHoldings((prev) => {
+              merged = mergeHoldings(prev, scan.holdings);
+              return merged;
+            });
+            if (walletRef.current !== address) return;
+            holdingsRef.current = merged;
             setSelectedId((current) =>
-              keepSelection && scan.holdings.some((row) => row.id === current) ? current : scan.holdings[0].id,
+              keepSelection && merged.some((row) => row.id === current) ? current : merged[0].id,
             );
-            rememberView(address, { holdings: scan.holdings, rwa: scan.rwa, rwaLive: scan.rwaLive });
+            rememberView(address, { holdings: merged, rwa: scan.rwa, rwaLive: scan.rwaLive });
           } else if (!keepSelection) {
             setLiveHoldings(null);
             setSelectedId("claw");
@@ -210,6 +236,8 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
       return;
     }
     if (scanned.current === seat.publicKey) return;
+    setTokenQuery("");
+    setHideDust(true);
     const cached = readWalletView(seat.publicKey);
     if (cached) {
       setLiveHoldings(cached.holdings);
@@ -321,6 +349,53 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
     () => tape.map((holding) => scoreHolding(holding, flight.threshold)),
     [tape, flight.threshold],
   );
+  holdingsRef.current = liveHoldings;
+
+  const visibleHoldings = useMemo(() => {
+    const q = tokenQuery.trim().toLowerCase();
+    return [...holdings]
+      .sort((a, b) => b.usdValue - a.usdValue)
+      .filter((holding) => {
+        if (hideDust && holding.usdValue < 0.01) return false;
+        if (!q) return true;
+        return (
+          holding.symbol.toLowerCase().includes(q) ||
+          holding.name.toLowerCase().includes(q) ||
+          holding.mint.toLowerCase().includes(q)
+        );
+      });
+  }, [holdings, hideDust, tokenQuery]);
+
+  const onEnriched = useCallback((mint: string, holding: Holding) => {
+    const address = walletRef.current;
+    if (!address) return;
+    setLiveHoldings((prev) => {
+      if (!prev || walletRef.current !== address) return prev;
+      const next = prev.map((row) =>
+        row.mint === mint
+          ? {
+              ...holding,
+              enriched: true as const,
+              usdValue: row.usdValue,
+              rawAmount: row.rawAmount,
+              priceUsd: row.priceUsd,
+              uiAmount: row.uiAmount,
+            }
+          : row,
+      );
+      holdingsRef.current = next;
+      rememberView(address, { holdings: next });
+      return next;
+    });
+  }, []);
+
+  const prioritizeMint = useHoldingEnrichment({
+    address: seat.demo ? null : seat.publicKey,
+    enabled: Boolean(!seat.demo && seat.publicKey && liveHoldings),
+    visibleMints: visibleHoldings.map((holding) => holding.mint),
+    getHolding: (mint) => holdingsRef.current?.find((row) => row.mint === mint),
+    onEnriched,
+  });
 
   const selected = holdings.find((h) => h.id === selectedId) ?? holdings[0];
   const suggested = usdcSafe ? "USDC" : (padOverride ?? "USDC");
@@ -594,12 +669,16 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
 
   const squadronUsd = remote.usd + local.usd;
   const ejecting = phase !== "idle" && phase !== "done";
-  const protectable = holdings.filter((row) => !delegationBlockReason(row.mint)).length;
+  const protectable = holdings.filter((row) => row.usdValue >= 0.01 && !delegationBlockReason(row.mint)).length;
   const protectedCount = holdings.filter(
     (row) => armRoster[row.mint] === "ARMED" || armRoster[row.mint] === "EXECUTING",
   ).length;
-  const statusLine =
-    selected.liquidityUsd < 1000
+  const scannedReady = selected.enriched !== false;
+  const statusLine = !scannedReady
+    ? selected.liquidityUsd < 1000
+      ? "Pool liquidity is almost gone — this token may not be exitable. Full risk score is still loading."
+      : "Scanning this token. Balance and price are live — the full risk score is still loading."
+    : selected.liquidityUsd < 1000
       ? "Pool liquidity is almost gone — this token may not be exitable."
       : selected.liquidityUsd < 10_000
         ? "Thin liquidity. Turn on Auto-Protect for a tighter exit band if volume drops."
@@ -608,13 +687,15 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
           : selected.verdict === "WATCH"
             ? "This token needs a closer look. Turn on Auto-Protect to exit automatically if a rug starts."
             : "No active rug signals. Turn on Auto-Protect to exit automatically if a rug starts.";
-  const selectedLabel = poolRiskLabel(selected);
+  const selectedLabel = scannedReady ? poolRiskLabel(selected) : selected.liquidityUsd < 1000 ? "Thin pool" : "Scanning";
   const selectedTone =
-    selectedLabel === "Thin pool" || selectedLabel === "High risk"
-      ? "bg-red/15 text-red"
-      : selectedLabel === "Watch"
-        ? "bg-amber/15 text-amber"
-        : "bg-emerald/15 text-emerald";
+    !scannedReady && selectedLabel === "Scanning"
+      ? "bg-white/10 text-slate"
+      : selectedLabel === "Thin pool" || selectedLabel === "High risk"
+        ? "bg-red/15 text-red"
+        : selectedLabel === "Watch"
+          ? "bg-amber/15 text-amber"
+          : "bg-emerald/15 text-emerald";
 
   return (
     <div className="min-h-screen">
@@ -637,7 +718,7 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
         </div>
       </header>
       <main className="mx-auto w-full max-w-[1440px] px-6 py-6 lg:px-10">
-      {replay && selected.verdict === "EJECT_NOW" && (
+      {replay && selected.enriched !== false && selected.verdict === "EJECT_NOW" && (
         <p className="mb-4 rounded-2xl bg-red/15 px-4 py-3 text-sm text-red">
           Replay is showing a historical rug on ${selected.symbol}. Score {selected.score}. Auto-exit line {flight.threshold}.
         </p>
@@ -688,18 +769,26 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
       <section className="grid min-w-0 grid-cols-1 items-start gap-6 lg:grid-cols-2 xl:grid-cols-12">
         <div className="min-w-0 lg:col-span-1 xl:col-span-4">
         <RiskRadar
-          holdings={holdings}
+          holdings={visibleHoldings}
           selectedId={selected.id}
           picked={armPicks}
           watched={armRoster}
           live={Boolean(liveHoldings)}
           refreshing={manualRefresh}
+          query={tokenQuery}
+          hideDust={hideDust}
+          onQuery={setTokenQuery}
+          onToggleDust={() => setHideDust((on) => !on)}
           onRefresh={() => {
             if (!seat.publicKey || seat.demo || manualRefresh) return;
             setManualRefresh(true);
             void pullBalances(seat.publicKey, true, true).finally(() => setManualRefresh(false));
           }}
-          onSelect={setSelectedId}
+          onSelect={(id) => {
+            setSelectedId(id);
+            const row = holdings.find((holding) => holding.id === id);
+            if (row?.enriched === false) prioritizeMint(row.mint);
+          }}
           onToggleArm={(mint) => setArmPicks((prev) => ({ ...prev, [mint]: !prev[mint] }))}
         />
         </div>
@@ -712,7 +801,7 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
             <p
               className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-medium ${selectedTone}`}
             >
-              Score {selected.score} · {selectedLabel}
+              {scannedReady ? `Score ${selected.score} · ${selectedLabel}` : selectedLabel}
             </p>
           </div>
           <p className="mt-3 text-sm leading-relaxed text-slate">{statusLine}</p>
@@ -721,7 +810,7 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
             usdcSafe={usdcSafe}
             coverOpen={coverOpen}
             phase={phase}
-            canPull={selected.verdict === "EJECT_NOW" || overrideArmed}
+            canPull={scannedReady && (selected.verdict === "EJECT_NOW" || overrideArmed)}
             overrideArmed={overrideArmed}
             slipLabel={slipLabel}
             rwa={rwa}
@@ -737,7 +826,7 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
           />
           <AutoPilotCard
             holding={selected}
-            holdings={holdings}
+            holdings={holdings.filter((row) => row.usdValue >= 0.01 || row.mint === selected.mint)}
             pad={suggested}
             threshold={flight.threshold}
             wallet={seat.publicKey}
@@ -769,7 +858,7 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
             usdcSafe={usdcSafe}
             coverOpen={coverOpen}
             phase={phase}
-            canPull={selected.verdict === "EJECT_NOW" || overrideArmed}
+            canPull={scannedReady && (selected.verdict === "EJECT_NOW" || overrideArmed)}
             overrideArmed={overrideArmed}
             slipLabel={slipLabel}
             rwa={rwa}

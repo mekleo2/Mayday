@@ -54,6 +54,16 @@ export type CgMarket = {
   fdvUsd: number;
 };
 
+export type CgTokenBase = {
+  address: string;
+  symbol: string;
+  name: string;
+  priceUsd: number;
+  fdvUsd: number;
+  reserveUsd: number;
+  poolAddress: string;
+};
+
 export type CgTrade = {
   kind: "buy" | "sell";
   token: string;
@@ -133,6 +143,38 @@ async function cgOptional(path: string): Promise<unknown | null> {
     if (message === "CoinGecko 404" || message === "CoinGecko 429" || message === "CoinGecko timeout") return null;
     throw err;
   }
+}
+
+/** Thrown only by the strict enrich loaders. Autopilot still sees an empty payload. */
+export class CoinGeckoRateLimitError extends Error {
+  constructor() {
+    super("CoinGecko 429");
+    this.name = "CoinGeckoRateLimitError";
+  }
+}
+
+const CACHE_TTL_MS = 45_000;
+const cache = new Map<string, { at: number; value: unknown }>();
+
+function readCache<T>(key: string): { hit: true; value: T } | { hit: false } {
+  const row = cache.get(key);
+  if (!row) return { hit: false };
+  if (Date.now() - row.at > CACHE_TTL_MS) {
+    cache.delete(key);
+    return { hit: false };
+  }
+  return { hit: true, value: row.value as T };
+}
+
+function writeCache(key: string, value: unknown) {
+  cache.set(key, { at: Date.now(), value });
+  if (cache.size <= 2000) return;
+  const oldest = cache.keys().next().value;
+  if (oldest) cache.delete(oldest);
+}
+
+function isRateLimitMessage(err: unknown) {
+  return err instanceof Error && err.message === "CoinGecko 429";
 }
 
 function listOf(body: unknown): unknown[] {
@@ -218,9 +260,7 @@ export async function fetchTrades(address: string): Promise<CgTrade[]> {
     .filter((row): row is CgTrade => Boolean(row && row.token));
 }
 
-export async function fetchPools(mint: string): Promise<CgPool[]> {
-  const body = await cgOptional(CG.pools(mint));
-  if (!body) return [];
+function parsePools(body: unknown): CgPool[] {
   return listOf(body)
     .map((item) => {
       const row = attr(item);
@@ -240,20 +280,58 @@ export async function fetchPools(mint: string): Promise<CgPool[]> {
     .filter((row) => row.address.length > 20);
 }
 
-export async function fetchOhlcvCloses(pool: string): Promise<number[]> {
-  const body = await cgOptional(CG.ohlcv(pool));
-  if (!body) return [];
-  const list = asRecord(asRecord(asRecord(body)?.data)?.attributes)?.ohlcv_list;
-  if (!Array.isArray(list)) return [];
-  const closes = list
-    .map((candle) => (Array.isArray(candle) ? num(candle[4]) : 0))
-    .filter((close) => close > 0);
-  return closes.reverse();
+async function loadPools(mint: string): Promise<CgPool[]> {
+  const key = `pool:${mint}`;
+  const cached = readCache<CgPool[]>(key);
+  if (cached.hit) return cached.value;
+  let body: unknown;
+  try {
+    body = await cgGet(CG.pools(mint));
+  } catch (err) {
+    if (isRateLimitMessage(err)) throw new CoinGeckoRateLimitError();
+    const message = err instanceof Error ? err.message : "";
+    if (message === "CoinGecko 404") {
+      writeCache(key, []);
+      return [];
+    }
+    return [];
+  }
+  const pools = parsePools(body);
+  writeCache(key, pools);
+  return pools;
 }
 
-export async function fetchTokenInfo(mint: string): Promise<CgInfo> {
-  const body = await cgOptional(CG.info(mint));
-  if (!body) return { gtScore: null, top10Pct: null };
+function parseCloses(body: unknown): number[] {
+  const list = asRecord(asRecord(asRecord(body)?.data)?.attributes)?.ohlcv_list;
+  if (!Array.isArray(list)) return [];
+  return list
+    .map((candle) => (Array.isArray(candle) ? num(candle[4]) : 0))
+    .filter((close) => close > 0)
+    .reverse();
+}
+
+async function loadOhlcv(pool: string): Promise<number[]> {
+  const key = `ohlcv-pool:${pool}`;
+  const cached = readCache<number[]>(key);
+  if (cached.hit) return cached.value;
+  let body: unknown;
+  try {
+    body = await cgGet(CG.ohlcv(pool));
+  } catch (err) {
+    if (isRateLimitMessage(err)) throw new CoinGeckoRateLimitError();
+    const message = err instanceof Error ? err.message : "";
+    if (message === "CoinGecko 404") {
+      writeCache(key, []);
+      return [];
+    }
+    return [];
+  }
+  const closes = parseCloses(body);
+  writeCache(key, closes);
+  return closes;
+}
+
+function parseInfo(body: unknown): CgInfo {
   const row = attr(asRecord(body)?.data ?? body);
   const holders = asRecord(row.holders);
   const dist = asRecord(holders?.distribution_percentage);
@@ -262,6 +340,76 @@ export async function fetchTokenInfo(mint: string): Promise<CgInfo> {
     gtScore: gt === undefined || gt === null || gt === "" ? null : num(gt),
     top10Pct: dist?.top_10 === undefined ? null : num(dist.top_10),
   };
+}
+
+async function loadInfo(mint: string): Promise<CgInfo> {
+  const key = `info:${mint}`;
+  const cached = readCache<CgInfo>(key);
+  if (cached.hit) return cached.value;
+  const empty = { gtScore: null, top10Pct: null };
+  let body: unknown;
+  try {
+    body = await cgGet(CG.info(mint));
+  } catch (err) {
+    if (isRateLimitMessage(err)) throw new CoinGeckoRateLimitError();
+    const message = err instanceof Error ? err.message : "";
+    if (message === "CoinGecko 404") {
+      writeCache(key, empty);
+      return empty;
+    }
+    return empty;
+  }
+  const info = parseInfo(body);
+  writeCache(key, info);
+  return info;
+}
+
+export async function fetchPools(mint: string): Promise<CgPool[]> {
+  try {
+    return await loadPools(mint);
+  } catch (err) {
+    if (err instanceof CoinGeckoRateLimitError) return [];
+    throw err;
+  }
+}
+
+/** Pool route for the scan queue. 429 is surfaced so the client can back off. */
+export async function fetchPoolsStrict(mint: string): Promise<CgPool[]> {
+  return loadPools(mint);
+}
+
+export async function fetchOhlcvCloses(pool: string): Promise<number[]> {
+  try {
+    return await loadOhlcv(pool);
+  } catch (err) {
+    if (err instanceof CoinGeckoRateLimitError) return [];
+    throw err;
+  }
+}
+
+/** OHLCV for one mint. Cached by mint and by pool so concurrent scans share the response. */
+export async function fetchOhlcvClosesStrict(pool: string, mint?: string): Promise<number[]> {
+  if (mint) {
+    const cached = readCache<number[]>(`ohlcv:${mint}`);
+    if (cached.hit) return cached.value;
+  }
+  const closes = await loadOhlcv(pool);
+  if (mint) writeCache(`ohlcv:${mint}`, closes);
+  return closes;
+}
+
+export async function fetchTokenInfo(mint: string): Promise<CgInfo> {
+  try {
+    return await loadInfo(mint);
+  } catch (err) {
+    if (err instanceof CoinGeckoRateLimitError) return { gtScore: null, top10Pct: null };
+    throw err;
+  }
+}
+
+/** Security and holder route for the scan queue. 429 is surfaced. */
+export async function fetchTokenInfoStrict(mint: string): Promise<CgInfo> {
+  return loadInfo(mint);
 }
 
 export async function fetchMarkets(mints: string[]): Promise<CgMarket[]> {
@@ -279,4 +427,85 @@ export async function fetchMarkets(mints: string[]): Promise<CgMarket[]> {
       fdvUsd: num(row.fdv_usd),
     };
   });
+}
+
+function parseTokenBases(body: unknown): CgTokenBase[] {
+  const root = asRecord(body);
+  const reserves = new Map<string, number>();
+  const included = Array.isArray(root?.included) ? root.included : [];
+  for (const item of included) {
+    const row = attr(item);
+    const reserve = num(row.reserve_in_usd);
+    const id = String(asRecord(item)?.id ?? "");
+    const address = poolAddress(item);
+    if (id) reserves.set(id, reserve);
+    if (address) reserves.set(address, reserve);
+  }
+  return listOf(body)
+    .map((item) => {
+      const row = attr(item);
+      const rel = asRecord(asRecord(item)?.relationships);
+      const top = asRecord(rel?.top_pools);
+      const topData = Array.isArray(top?.data) ? top.data : [];
+      const first = asRecord(topData[0]);
+      const topId = String(first?.id ?? "");
+      const poolFromId = topId.includes("_") ? topId.slice(topId.indexOf("_") + 1) : "";
+      const topReserve = reserves.get(topId) ?? (poolFromId ? reserves.get(poolFromId) : undefined) ?? 0;
+      return {
+        address: String(row.address ?? poolAddress(item)),
+        symbol: String(row.symbol ?? ""),
+        name: String(row.name ?? ""),
+        priceUsd: num(row.price_usd),
+        fdvUsd: num(row.fdv_usd),
+        reserveUsd: topReserve || num(row.total_reserve_in_usd),
+        poolAddress: poolFromId,
+      };
+    })
+    .filter((row) => row.address.length > 20);
+}
+
+/** Price, FDV, and top-pool reserve for many mints. Chunks of 25 stay under the Demo 30-address cap. */
+export async function fetchTokenBases(mints: string[]): Promise<CgTokenBase[]> {
+  const unique = [...new Set(mints.filter(Boolean))];
+  const out: CgTokenBase[] = [];
+  const missing: string[] = [];
+  for (const mint of unique) {
+    const cached = readCache<CgTokenBase | null>(`base:${mint}`);
+    if (!cached.hit) missing.push(mint);
+    else if (cached.value) out.push(cached.value);
+  }
+  const chunks: string[][] = [];
+  for (let i = 0; i < missing.length; i += 25) chunks.push(missing.slice(i, i + 25));
+  let stop = false;
+  let cursor = 0;
+
+  async function loadChunk() {
+    while (!stop) {
+      const index = cursor;
+      cursor += 1;
+      const chunk = chunks[index];
+      if (!chunk) return;
+      let body: unknown;
+      try {
+        body = await cgGet(`${CG.multi(chunk.join(","))}?include=top_pools`);
+      } catch (err) {
+        if (isRateLimitMessage(err)) {
+          stop = true;
+          return;
+        }
+        continue;
+      }
+      const parsed = parseTokenBases(body);
+      const byAddr = new Map(parsed.map((row) => [row.address, row]));
+      for (const mint of chunk) {
+        const row = byAddr.get(mint) ?? null;
+        writeCache(`base:${mint}`, row);
+        if (row) out.push(row);
+      }
+    }
+  }
+
+  const width = Math.min(3, chunks.length);
+  if (width > 0) await Promise.all(Array.from({ length: width }, () => loadChunk()));
+  return out;
 }

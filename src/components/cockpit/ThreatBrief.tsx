@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { WEIGHTS, type Pad } from "@/lib/seat/constants";
 import { poolRiskLabel } from "@/lib/seat/risk-engine";
-import { blinkPageUrl } from "@/lib/seat/blink";
+import { blinkPageUrl, appOrigin } from "@/lib/seat/blink";
 import { compactMoney, shortMint } from "@/components/cockpit/format";
 import type { ScoredHolding, TriageResult } from "@/lib/seat/types";
 
@@ -68,14 +68,17 @@ export function ThreatBrief({
   onToggle: () => void;
   onGround: () => void;
 }) {
+  const scanned = holding.enriched !== false;
   const liquidityChange =
     holding.liquidity5mAgo > 0 ? (1 - holding.liquidityUsd / holding.liquidity5mAgo) * 100 : holding.priceChange5m;
-  const metrics = [
-    `5m liquidity change: ${oneDecimal(liquidityChange)}% (${compactMoney(holding.liquidityUsd)})`,
-    `5m activity: ${holding.buys5m} buys · ${holding.sells5m} sells`,
-    `Liquidity / value: ${ratioPercent(holding.liquidityUsd, holding.fdv)}`,
-    `Security score: ${Math.round(holding.gtScore)} / 100 · Top holder ${oneDecimal(holding.topHolderPct)}%`,
-  ];
+  const metrics = scanned
+    ? [
+        `5m liquidity change: ${oneDecimal(liquidityChange)}% (${compactMoney(holding.liquidityUsd)})`,
+        `5m activity: ${holding.buys5m} buys · ${holding.sells5m} sells`,
+        `Liquidity / value: ${ratioPercent(holding.liquidityUsd, holding.fdv)}`,
+        `Security score: ${Math.round(holding.gtScore)} / 100 · Top holder ${oneDecimal(holding.topHolderPct)}%`,
+      ]
+    : [`Balance ${compactMoney(holding.usdValue)} · Pool ${compactMoney(holding.liquidityUsd)}`, "Full risk score is still loading."];
   const updated = clock(holding.citedAt);
 
   return (
@@ -83,10 +86,10 @@ export function ThreatBrief({
       <button
         type="button"
         onClick={onGround}
-        disabled={busy}
+        disabled={busy || !scanned}
         className="min-h-11 w-full rounded-xl border border-white/15 bg-[#191C22] text-sm font-semibold disabled:opacity-60"
       >
-        {busy ? "Checking…" : "Run AI Risk Check"}
+        {busy ? "Checking…" : scanned ? "Run AI Risk Check" : "Scanning…"}
       </button>
       {triage && (
         <div className="mt-3 rounded-xl bg-[#191C22] p-3">
@@ -107,7 +110,7 @@ export function ThreatBrief({
           </p>
         </div>
       )}
-      <BlinkShare mint={holding.mint} token={holding.symbol} pad={pad} score={holding.score} />
+      <BlinkShare mint={holding.mint} token={holding.symbol} pad={pad} score={scanned ? holding.score : null} />
       <button
         type="button"
         onClick={onToggle}
@@ -118,24 +121,33 @@ export function ThreatBrief({
       </button>
       {open && (
         <div className="mt-3 space-y-4">
-          <Spark points={holding.spark} hot={holding.verdict === "EJECT_NOW"} />
-          <ul className="space-y-2">
-            {ROWS.map((row) => {
-              const raw = holding.signals[row.key];
-              const shown = Math.round(raw);
-              const weighted = raw * WEIGHTS[row.key];
-              return (
-                <li key={row.key} className="flex items-center justify-between gap-3 text-sm">
-                  <span className="text-slate">
-                    {row.label} · {Math.round(WEIGHTS[row.key] * 100)}%
-                  </span>
-                  <span className="shrink-0 font-mono tabular-nums">
-                    {shown}/100 <span className="text-slate">(+{weighted.toFixed(1)})</span>
-                  </span>
-                </li>
-              );
-            })}
-          </ul>
+          {scanned ? (
+            <>
+              <Spark points={holding.spark} hot={holding.verdict === "EJECT_NOW"} />
+              <ul className="space-y-2">
+                {ROWS.map((row) => {
+                  const raw = holding.signals[row.key];
+                  const shown = Math.round(raw);
+                  const weighted = raw * WEIGHTS[row.key];
+                  return (
+                    <li key={row.key} className="flex items-center justify-between gap-3 text-sm">
+                      <span className="text-slate">
+                        {row.label} · {Math.round(WEIGHTS[row.key] * 100)}%
+                      </span>
+                      <span className="shrink-0 font-mono tabular-nums">
+                        {shown}/100 <span className="text-slate">(+{weighted.toFixed(1)})</span>
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+            </>
+          ) : (
+            <div className="space-y-2">
+              <div className="h-14 animate-pulse rounded-lg bg-white/5" />
+              <p className="text-sm text-slate">Scanning the five risk signals and the 5-minute price tape.</p>
+            </div>
+          )}
           <CopyLine label="Token" value={holding.mint} />
           <p className="text-sm text-slate">{ready ? "Auto-Protect is live and ready." : "Auto-Protect stays simulated until the executor and Jupiter are both set."}</p>
           {tapeNote && <p className="text-sm leading-relaxed text-slate">{tapeNote}</p>}
@@ -147,9 +159,12 @@ export function ThreatBrief({
   );
 }
 
-function BlinkShare({ mint, token, pad, score }: { mint: string; token: string; pad: Pad; score: number }) {
+function BlinkShare({ mint, token, pad, score }: { mint: string; token: string; pad: Pad; score: number | null }) {
   const [copied, setCopied] = useState(false);
-  const link = blinkPageUrl({ mint, token, pad, score });
+  const link =
+    score == null
+      ? `${appOrigin()}/blink?${new URLSearchParams({ mint, token, pad }).toString()}`
+      : blinkPageUrl({ mint, token, pad, score });
   return (
     <div className="mt-4">
       <p className="text-sm font-medium">Share Rescue Blink</p>

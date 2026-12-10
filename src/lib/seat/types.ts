@@ -29,6 +29,10 @@ export type Holding = {
   /** Raw base units when a live scan could read them. */
   rawAmount?: string;
   priceUsd?: number;
+  /** UI amount from the RPC balance. Absent on the archived demo tape. */
+  uiAmount?: number;
+  /** False until the 5-signal enrich finishes. Missing means the row is already complete. */
+  enriched?: boolean;
 };
 
 export type SignalBreakdown = {

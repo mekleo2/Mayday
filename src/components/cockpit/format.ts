@@ -2,6 +2,21 @@ export function money(n: number) {
   return n.toLocaleString(undefined, { style: "currency", currency: "USD", maximumFractionDigits: 0 });
 }
 
+export function listMoney(n: number) {
+  if (!Number.isFinite(n)) return money(0);
+  const abs = Math.abs(n);
+  if (abs > 0 && abs < 0.01) return n < 0 ? "-<$0.01" : "<$0.01";
+  if (abs < 100) {
+    return n.toLocaleString(undefined, {
+      style: "currency",
+      currency: "USD",
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
+  }
+  return money(n);
+}
+
 export function compactMoney(n: number) {
   const abs = Math.abs(n);
   const sign = n < 0 ? "-" : "";

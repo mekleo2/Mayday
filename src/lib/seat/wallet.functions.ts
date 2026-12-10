@@ -1,15 +1,21 @@
 import { createServerFn } from "@tanstack/react-start";
 import {
   CG,
+  CoinGeckoRateLimitError,
   fetchBalances,
   fetchMarkets,
   fetchOhlcvCloses,
+  fetchOhlcvClosesStrict,
   fetchPnlTokens,
   fetchPools,
+  fetchPoolsStrict,
+  fetchTokenBases,
   fetchTokenInfo,
+  fetchTokenInfoStrict,
   fetchTrades,
   type CgBalance,
   type CgMarket,
+  type CgTokenBase,
 } from "@/lib/seat/coingecko";
 import { LANDING_PADS, type Pad } from "@/lib/seat/constants";
 import type { Holding, Narrative } from "@/lib/seat/types";
@@ -165,6 +171,261 @@ function overlayChain(balances: CgBalance[], chain: ChainBalances): CgBalance[] 
   return next;
 }
 
+function rowFromChain(
+  mint: string,
+  raw: string,
+  ui: number,
+  base: CgTokenBase | undefined,
+  citedAt: string,
+): Holding {
+  const meta = knownMeta(mint);
+  const symbol = (base?.symbol || meta?.symbol || mint.slice(0, 4)).replace(/^\$/, "");
+  const name = base?.name || meta?.name || "Unknown token";
+  const price = base?.priceUsd || (mint === LANDING_PADS.USDC.mint ? 1 : 0);
+  const usd = price > 0 ? ui * price : 0;
+  const liquidity = Math.round(base?.reserveUsd ?? 0);
+  return {
+    id: mint,
+    symbol,
+    name,
+    mint,
+    pool: base?.poolAddress ?? "",
+    narrative: narrativeOf(symbol, name),
+    usdValue: Math.round(usd * 10000) / 10000,
+    liquidityUsd: liquidity,
+    liquidity5mAgo: liquidity,
+    liquidity15mAgo: liquidity,
+    buys5m: 0,
+    sells5m: 0,
+    buys1h: 0,
+    sells1h: 0,
+    priceChange5m: 0,
+    volume5m: 0,
+    fdv: Math.round(base?.fdvUsd ?? 0),
+    gtScore: 0,
+    topHolderPct: 0,
+    spark: [price || 1, price || 1],
+    citedAt,
+    rawAmount: raw,
+    priceUsd: price > 0 ? price : undefined,
+    uiAmount: ui,
+    enriched: false,
+  };
+}
+
+async function holdingsFromChain(chain: ChainBalances, citedAt: string): Promise<Holding[]> {
+  const mints: string[] = [];
+  const sol = chain.solLamports && chain.solLamports !== "0" ? chain.solLamports : null;
+  if (sol) mints.push(NATIVE_SOL);
+  for (const token of chain.tokens) {
+    if (token.raw !== "0") mints.push(token.mint);
+  }
+  const bases = await fetchTokenBases(mints);
+  const byMint = new Map(bases.map((row) => [row.address, row]));
+  const holdings: Holding[] = [];
+  if (sol) holdings.push(rowFromChain(NATIVE_SOL, sol, Number(sol) / 1e9, byMint.get(NATIVE_SOL), citedAt));
+  for (const token of chain.tokens) {
+    if (token.raw === "0") continue;
+    holdings.push(rowFromChain(token.mint, token.raw, token.ui, byMint.get(token.mint), citedAt));
+  }
+  return holdings;
+}
+
+async function holdingsFromCg(balances: CgBalance[], citedAt: string): Promise<Holding[]> {
+  const kept = balances.filter(
+    (row) => row.valueUsd > 0 || (row.rawAmount != null && row.rawAmount !== "0") || row.tokenType === "native",
+  );
+  const bases = await fetchTokenBases(kept.map((row) => row.address));
+  const byMint = new Map(bases.map((row) => [row.address, row]));
+  return kept.map((row) => {
+    const base = byMint.get(row.address);
+    const meta = knownMeta(row.address);
+    const symbol = (base?.symbol || row.symbol || meta?.symbol || row.address.slice(0, 4)).replace(/^\$/, "");
+    const name = base?.name || row.name || meta?.name || "Unknown token";
+    const price = base?.priceUsd || row.priceUsd || (row.address === LANDING_PADS.USDC.mint ? 1 : 0);
+    const ui = price > 0 && row.priceUsd > 0 ? row.valueUsd / row.priceUsd : 0;
+    const usd = price > 0 && ui > 0 ? ui * price : row.valueUsd;
+    const liquidity = Math.round(base?.reserveUsd || row.reserveUsd || 0);
+    return {
+      id: row.address,
+      symbol,
+      name,
+      mint: row.address,
+      pool: base?.poolAddress ?? "",
+      narrative: narrativeOf(symbol, name),
+      usdValue: Math.round(usd * 10000) / 10000,
+      liquidityUsd: liquidity,
+      liquidity5mAgo: liquidity,
+      liquidity15mAgo: liquidity,
+      buys5m: 0,
+      sells5m: 0,
+      buys1h: 0,
+      sells1h: 0,
+      priceChange5m: 0,
+      volume5m: 0,
+      fdv: Math.round(base?.fdvUsd ?? 0),
+      gtScore: 0,
+      topHolderPct: 0,
+      spark: [price || 1, price || 1],
+      citedAt,
+      rawAmount: row.rawAmount ?? undefined,
+      priceUsd: price > 0 ? price : undefined,
+      uiAmount: ui > 0 ? ui : undefined,
+      enriched: false,
+    };
+  });
+}
+
+async function scanBalances(address: string, signature: string): Promise<WalletScan> {
+  const citedAt = new Date().toISOString();
+  try {
+    const [rwa, chain] = await Promise.all([
+      loadRwa(),
+      (async () => {
+        const slot = signature ? await signatureContextSlot(signature) : undefined;
+        return finalizedBalances(address, slot);
+      })(),
+    ]);
+    const holdings = chain ? await holdingsFromChain(chain, citedAt) : await holdingsFromCg(await fetchBalances(address), citedAt);
+    holdings.sort((a, b) => b.usdValue - a.usdValue);
+    if (holdings.length === 0) {
+      return {
+        live: false,
+        holdings: [],
+        flight: previewFlightRecord(),
+        rwa: rwa.tape,
+        rwaLive: rwa.live,
+        reason: "No token balances for this wallet.",
+      };
+    }
+    return {
+      live: true,
+      holdings,
+      flight: previewFlightRecord(),
+      rwa: rwa.tape,
+      rwaLive: rwa.live,
+      reason: `Live CoinGecko · ${holdings.length} SPL · ${CG.multi("{addresses}")}?include=top_pools`,
+    };
+  } catch {
+    return archived("CoinGecko request failed. Archived demo tape.");
+  }
+}
+
+export type EnrichInput = {
+  mint: string;
+  symbol: string;
+  name: string;
+  usdValue: number;
+  rawAmount: string;
+  priceUsd: number;
+  liquidityUsd: number;
+  pool: string;
+  fdv: number;
+  uiAmount: number;
+};
+
+export type EnrichResult = { ok: true; holding: Holding } | { ok: false; rateLimited: true; mint: string };
+
+async function enrichLive(input: EnrichInput): Promise<Holding> {
+  const pools = await fetchPoolsStrict(input.mint);
+  const pool = pools[0];
+  const poolId = pool?.address || input.pool || "";
+  const [closes, info] = await Promise.all([
+    poolId ? fetchOhlcvClosesStrict(poolId, input.mint) : Promise.resolve([] as number[]),
+    fetchTokenInfoStrict(input.mint),
+  ]);
+  const liquidity = Math.round(pool?.reserveUsd || input.liquidityUsd || input.usdValue || 0);
+  const price = input.priceUsd > 0 ? input.priceUsd : 0;
+  return {
+    id: input.mint,
+    symbol: input.symbol.replace(/^\$/, "") || input.mint.slice(0, 4),
+    name: input.name || input.symbol || "Unknown token",
+    mint: input.mint,
+    pool: poolId,
+    narrative: narrativeOf(input.symbol, input.name),
+    usdValue: input.usdValue,
+    liquidityUsd: liquidity,
+    liquidity5mAgo: liquidity,
+    liquidity15mAgo: liquidity,
+    buys5m: pool?.buys5m ?? 0,
+    sells5m: pool?.sells5m ?? 0,
+    buys1h: pool?.buys1h ?? 0,
+    sells1h: pool?.sells1h ?? 0,
+    priceChange5m: pool?.priceChangeM5 ?? 0,
+    volume5m: Math.round(pool?.volumeM5 ?? 0),
+    fdv: Math.round(input.fdv || 0),
+    gtScore: info.gtScore ?? 70,
+    topHolderPct: info.top10Pct ?? 0,
+    spark: sparkFrom(closes, price),
+    citedAt: new Date().toISOString(),
+    rawAmount: input.rawAmount || undefined,
+    priceUsd: price > 0 ? price : undefined,
+    uiAmount: input.uiAmount > 0 ? input.uiAmount : undefined,
+    enriched: true,
+  };
+}
+
+export const enrichHolding = createServerFn({ method: "POST" })
+  .validator((input: unknown): EnrichInput => {
+    const raw = (input ?? {}) as Partial<EnrichInput>;
+    const mint = String(raw.mint ?? "").trim();
+    if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(mint)) throw new Error("Invalid mint");
+    const clip = (value: unknown, max: number) => String(value ?? "").trim().slice(0, max);
+    const rawAmount = clip(raw.rawAmount, 80);
+    return {
+      mint,
+      symbol: clip(raw.symbol, 32) || mint.slice(0, 4),
+      name: clip(raw.name, 80) || "Unknown token",
+      usdValue: Number(raw.usdValue ?? 0) || 0,
+      rawAmount: /^\d+$/.test(rawAmount) ? rawAmount : "",
+      priceUsd: Number(raw.priceUsd ?? 0) || 0,
+      liquidityUsd: Number(raw.liquidityUsd ?? 0) || 0,
+      pool: /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(clip(raw.pool, 64)) ? clip(raw.pool, 64) : "",
+      fdv: Number(raw.fdv ?? 0) || 0,
+      uiAmount: Number(raw.uiAmount ?? 0) || 0,
+    };
+  })
+  .handler(async ({ data }): Promise<EnrichResult> => {
+    if (!process.env.COINGECKO_API_KEY?.trim()) return { ok: true, holding: fallbackHolding(data) };
+    try {
+      return { ok: true, holding: await enrichLive(data) };
+    } catch (err) {
+      if (err instanceof CoinGeckoRateLimitError) return { ok: false, rateLimited: true, mint: data.mint };
+      throw err;
+    }
+  });
+
+function fallbackHolding(input: EnrichInput): Holding {
+  const liquidity = Math.round(input.liquidityUsd || 0);
+  return {
+    id: input.mint,
+    symbol: input.symbol,
+    name: input.name,
+    mint: input.mint,
+    pool: input.pool,
+    narrative: narrativeOf(input.symbol, input.name),
+    usdValue: input.usdValue,
+    liquidityUsd: liquidity,
+    liquidity5mAgo: liquidity,
+    liquidity15mAgo: liquidity,
+    buys5m: 0,
+    sells5m: 0,
+    buys1h: 0,
+    sells1h: 0,
+    priceChange5m: 0,
+    volume5m: 0,
+    fdv: Math.round(input.fdv || 0),
+    gtScore: 70,
+    topHolderPct: 0,
+    spark: [input.priceUsd || 1, input.priceUsd || 1],
+    citedAt: new Date().toISOString(),
+    rawAmount: input.rawAmount || undefined,
+    priceUsd: input.priceUsd > 0 ? input.priceUsd : undefined,
+    uiAmount: input.uiAmount > 0 ? input.uiAmount : undefined,
+    enriched: true,
+  };
+}
+
 export const scanWallet = createServerFn({ method: "POST" })
   .validator((input: unknown) => {
     const raw = (input ?? {}) as { address?: string; fresh?: unknown; signature?: unknown; part?: unknown };
@@ -198,6 +459,8 @@ export const scanWallet = createServerFn({ method: "POST" })
         return archived("Trading profile request failed.");
       }
     }
+
+    if (data.part === "balances") return scanBalances(data.address, data.signature);
 
     const citedAt = new Date().toISOString();
     try {
