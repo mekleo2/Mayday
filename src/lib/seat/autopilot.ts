@@ -23,6 +23,7 @@ import {
   fetchOhlcvCloses,
   fetchPools,
   fetchTokenInfo,
+  type CgPool,
 } from "@/lib/seat/coingecko";
 import { BASE58_RE, DEMO_WALLET, LANDING_PADS, PADS, type Pad } from "@/lib/seat/constants";
 import {
@@ -829,28 +830,36 @@ function held(row: GuardRow, score: number | null, verdict: AutoPilotTrigger["ve
 
 function tapeScoreHolding(
   row: GuardRow,
-  pool: { address: string; reserveUsd: number; buys5m: number; sells5m: number; buys1h: number; sells1h: number; priceChangeM5: number; volumeM5: number } | null,
+  pool: CgPool,
   info: { gtScore: number | null; top10Pct: number | null },
   fdvUsd: number,
 ): Holding {
   const base = holdingFrom(row);
-  const liquidity = pool && Number.isFinite(pool.reserveUsd) ? Math.round(pool.reserveUsd) : 0;
+  const liquidity = Math.round(pool.reserveUsd);
   return {
     ...base,
-    pool: pool?.address || base.pool,
+    pool: pool.address || base.pool,
     liquidityUsd: liquidity,
     liquidity5mAgo: liquidity,
     liquidity15mAgo: liquidity,
-    buys5m: pool?.buys5m ?? 0,
-    sells5m: pool?.sells5m ?? 0,
-    buys1h: pool?.buys1h ?? 0,
-    sells1h: pool?.sells1h ?? 0,
-    priceChange5m: pool?.priceChangeM5 ?? 0,
-    volume5m: pool ? Math.round(pool.volumeM5) : 0,
+    buys5m: pool.buys5m,
+    sells5m: pool.sells5m,
+    buys1h: pool.buys1h,
+    sells1h: pool.sells1h,
+    priceChange5m: pool.priceChangeM5,
+    volume5m: Math.round(pool.volumeM5),
     fdv: fdvUsd > 0 ? Math.round(fdvUsd) : 0,
     gtScore: info.gtScore ?? 70,
     topHolderPct: info.top10Pct ?? 0,
   };
+}
+
+/** Empty, timed-out, or unmatched pool data is not a $0 pool. A returned reserve of 0 is real. */
+function liveTapePool(pools: CgPool[], poolAddress: string | null): CgPool | null {
+  if (pools.length === 0) return null;
+  const pool = poolAddress ? (pools.find((item) => item.address === poolAddress) ?? null) : (pools[0] ?? null);
+  if (!pool || !Number.isFinite(pool.reserveUsd)) return null;
+  return pool;
 }
 
 async function evaluateTape(row: GuardRow): Promise<AutoPilotTrigger> {
@@ -873,19 +882,23 @@ async function evaluateTape(row: GuardRow): Promise<AutoPilotTrigger> {
   } catch {
     quote = { status: "transient_error" };
   }
-  const pool = row.poolAddress ? (pools.find((item) => item.address === row.poolAddress) ?? null) : (pools[0] ?? null);
-  const liquidity = pool && Number.isFinite(pool.reserveUsd) ? pool.reserveUsd : null;
+  const pool = liveTapePool(pools, row.poolAddress);
+  const exitLabel = quote.status === "ok" ? quote.exitUsd.toFixed(4) : quote.status;
+  if (!pool) {
+    console.log(`[autopilot] ${row.symbol} exit=${exitLabel} liq=unknown fire=none reason=missing_pool`);
+    return held(row, null, null);
+  }
+  const liquidity = pool.reserveUsd;
   const scored = scoreHolding(tapeScoreHolding(row, pool, info, fdvUsd), row.threshold);
-  const knownDead = liquidity != null && liquidity < 1000;
+  const knownDead = liquidity < 1000;
   const decision = decideTape(await tapeOf(row), {
     quote,
     liquidityUsd: liquidity,
     scoreBreach: scored.verdict === "EJECT_NOW" && !knownDead && row.badQuoteStreak === 0,
     now: new Date().toISOString(),
   });
-  const exitUsd = quote.status === "ok" ? quote.exitUsd.toFixed(4) : quote.status;
   console.log(
-    `[autopilot] ${row.symbol} exit=${exitUsd} high=${decision.next.highExitUsd ?? row.highExitUsd ?? "na"} liq=${liquidity ?? "unknown"} fire=${decision.fire ?? "none"} streak=${decision.next.badQuoteStreak}`,
+    `[autopilot] ${row.symbol} exit=${exitLabel} high=${decision.next.highExitUsd ?? row.highExitUsd ?? "na"} liq=${liquidity} fire=${decision.fire ?? "none"} streak=${decision.next.badQuoteStreak}`,
   );
   if (decision.skip) return held(row, scored.score, scored.verdict);
   const noted = triggerLabel(decision.fire, decision.next.drawdownBandPct ?? row.drawdownBandPct);
