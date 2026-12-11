@@ -10,6 +10,8 @@
 | Remote MCP Endpoint | [https://mayday-one-iota.vercel.app/api/mcp](https://mayday-one-iota.vercel.app/api/mcp) |
 | Solana Actions Spec | [https://mayday-one-iota.vercel.app/actions.json](https://mayday-one-iota.vercel.app/actions.json) |
 
+Mayday was built from scratch during the December 1–15, 2026 Long Tail: a CoinGecko API Hackathon on Solana.
+
 Mayday watches a Solana wallet, scores every holding, and can exit a delegated balance into a verified safe haven without ever taking custody of the keys.
 
 | ![Live cockpit](docs/cockpit.jpg) | ![Claude MCP scan](docs/claude-mcp.jpg) |
@@ -26,7 +28,7 @@ Mayday watches a Solana wallet, scores every holding, and can exit a delegated b
 
 Scans every SPL and Token-2022 holding via the CoinGecko On-Chain API. The cockpit scores the top 20 first, then background batches of 20, with click-to-prioritize, search, and `Hide dust (< $0.01)`.
 
-The transparent 5-factor score:
+The transparent 5-factor score (0–100):
 
 | Factor | Weight |
 |---|---|
@@ -63,6 +65,41 @@ AI assistants such as Claude can scan a wallet, run AI risk triage, and mint an 
 
 One-click, non-custodial emergency-exit Blinks. The action endpoints follow the Solana Actions CORS and metadata headers published at [`/actions.json`](https://mayday-one-iota.vercel.app/actions.json).
 
+## How CoinGecko API Is Used
+
+Every REST call is server-side to `https://pro-api.coingecko.com/api/v3` with header `x-cg-pro-api-key`. The client is [`src/lib/seat/coingecko.ts`](src/lib/seat/coingecko.ts). These are the endpoints that client actually calls:
+
+| Method | Path | Used for |
+|---|---|---|
+| GET | `/onchain/wallets/{address}/balances?networks=solana` | Wallet token balances and USD marks |
+| GET | `/onchain/wallets/{address}/pnl?networks=solana` | Realized PnL used to size the personal exit band |
+| GET | `/onchain/networks/solana/wallets/{address}/trades?per_page=100` | Recent buys and sells for that same band |
+| GET | `/onchain/networks/solana/tokens/{mint}/pools` | Pool `reserve_in_usd`, 5-minute volume, price change, buy/sell counts |
+| GET | `/onchain/networks/solana/pools/{pool}/ohlcv/minute?aggregate=5&limit=24` | About two hours of 5-minute closes |
+| GET | `/onchain/networks/solana/tokens/{mint}/info` | GT score and top-holder concentration |
+| GET | `/onchain/networks/solana/tokens/multi/{mints}` | Spot price, 24-hour change, and FDV |
+| GET | `/onchain/networks/solana/tokens/multi/{mints}?include=top_pools` | Batched price, FDV, and top-pool reserve for the scanner |
+
+On-demand AI triage can also call CoinGecko Pro MCP at `https://mcp.pro-api.coingecko.com/mcp` ([`src/lib/seat/triage.functions.ts`](src/lib/seat/triage.functions.ts)). If that call fails, Mayday keeps the REST reads above. The tape does not wait on the MCP call.
+
+CoinGecko is the intelligence layer from scan to exit:
+
+- **Full-wallet scan.** Every SPL and Token-2022 holding is priced and queued. The cockpit enriches the top 20 first, then background batches of 20, with click-to-prioritize.
+- **5-factor score.** Live price, pool liquidity (`reserve_in_usd`), buy/sell pressure, volume versus price, and security/holder data, plus the 2-hour 5-minute OHLCV candles, feed the 0–100 score in `src/lib/seat/risk-engine.ts`.
+- **24/7 autopilot.** `/api/autopilot/tick` runs 6 checks per minute. A missing or non-finite `reserve_in_usd` is dropped and never written into the cache as `$0`. An empty pool list, HTTP `429`, or timeout holds the tick. A confirmed numeric zero-reserve pool still fires `LIQUIDITY_CLIFF`.
+- **MCP and Blinks.** `/api/mcp` wallet scans and AI triage context, and the risk score on a Solana Rescue Blink, use the same pool, market, holder, and trade reads.
+- **Pricing and routing.** Those prices size the exit from long-tail Solana tokens into verified safe havens, including tokenized stocks and commodities (`GLDx`, `SPYx`, `NVDAx`) and `USDC`.
+
+`COINGECKO_API_KEY` stays strictly server-side. The cockpit, `/approve`, and `/blink` each show a persistent [Data by CoinGecko API](https://www.coingecko.com/en/api) line.
+
+## How Solana Is Used
+
+- **Wallets.** Mainnet connections use Backpack, Phantom, and the Solana Wallet Adapter (`@solana/wallet-adapter-react`, Wallet Standard, including Seeker Connect). Live SPL and Token-2022 balances are read through Alchemy Solana RPC via same-origin `/api/solana/rpc`.
+- **Delegation.** Native non-custodial `ApproveChecked` and `Revoke` on SPL Token (`TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA`) and Token-2022 (`TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb`). One mint, or Protect all (up to 8 mints in one signature), capped to that mint's BigInt-exact balance. The signed transaction is parsed on-chain and must match the derived ATA, mint, and program before a guard arms.
+- **Personal threshold.** On-chain wallet trade history (CoinGecko On-Chain trades and realized PnL) auto-calibrates each user's exit band. The band is locked when the token is armed.
+- **Exits.** Live mainnet swaps go through Jupiter Swap V2 (RTSE) into verified Solana mainnet safe havens: `USDC`, `GLDx`, `SPYx`, and `NVDAx`.
+- **Actions.** Spec-compliant Solana Actions and Rescue Blinks at `/actions.json`, `/api/actions/eject`, and `/blink` for a one-click non-custodial exit.
+
 ## Security & Mainnet Hardening
 
 Verified on mainnet:
@@ -75,6 +112,38 @@ Verified on mainnet:
 ## For Judges
 
 Try demo mode with no wallet, or connect Backpack or Phantom on mainnet. Auto-Protect uses native SPL delegation on an unverified hackathon domain, so some wallets (especially Phantom) show a standard domain warning before the signature.
+
+## Local Setup
+
+```bash
+git clone https://github.com/mekleo2/Mayday.git
+cd Mayday
+npm install
+cp .env.example .env
+# Fill .env with your own keys. Leave a name blank to skip that feature.
+npm run db:migrate
+npm run dev
+```
+
+`npm run db:migrate` (`node scripts/migrate.mjs`) applies the SQL files in [`migrations/`](migrations/) to the Neon Postgres URL in `DATABASE_URL`. If `DATABASE_URL` is unset, the migrator skips and the local PGLite fallback applies the same files at startup. The dev server listens on port `8080`.
+
+`.env.example` lists every required name with an empty value. No real keys are in the repo.
+
+## Roadmap & Post-Hackathon Upgrades
+
+### Near-Term Hardening & Audit Backlog
+
+- Auto-disarm when a wallet revokes delegation out of band, instead of ending on `RETRY_EXHAUSTED`.
+- Resilient Neon reconnects, replacing the single-error fallthrough to in-memory guards.
+- Clear the `Scanning…` badge when enrichment retries are exhausted, and give MCP `part: "full"` an explicit deadline.
+- A custom verified domain so Phantom and Blowfish can allowlist the app, a strict Jupiter program-ID allowlist check, and cleanup of transitive wallet-adapter dependencies.
+
+### Planned Feature Upgrades
+
+- Sub-second WebSocket / Geyser pool-liquidity triggers.
+- Custom per-token exit thresholds, trailing stops, and split safe-haven exits (for example 50% `USDC` / 50% `GLDx`).
+- Real-time Telegram and X rescue alerts, plus Solana Mobile / Seeker polish.
+- LP position protection and post-rescue yield parking.
 
 ## Stack
 
