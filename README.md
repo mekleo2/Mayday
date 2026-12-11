@@ -44,6 +44,18 @@ Each token also gets about two hours of 5-minute OHLCV candles. The exit thresho
 
 Native SPL Token and Token-2022 `ApproveChecked` delegation, for one mint or Protect all (up to 8 mints in one signature). The approved amount is the mint's BigInt-exact balance. Tokens stay in the user's wallet. Mayday never receives a private key. Protection can be revoked on-chain at any time.
 
+#### When an Armed Token Sells
+
+Numbers below are the live checks in [`src/lib/seat/tape.ts`](src/lib/seat/tape.ts) and [`src/routes/api/autopilot/tick.ts`](src/routes/api/autopilot/tick.ts).
+
+- **Cadence.** Each cron minute runs 6 passes (`LOOP_ITERS = 6`), about 10s apart (`LOOP_GAP_MS = 10_000`, stop by 55s). A pass reads up to 8 `ARMED` guards and stores `exit`, `high` (`highExitUsd`), `liq` (`armLiquidityUsd` / `prevLiquidityUsd`), and `streak` (`badQuoteStreak`).
+- **`FAST_DUMP` (this tick).** Exit is at least 45% under the peak, or at least 35% under the previous quote, or at least 25% under the previous quote while liquidity also fell at least 10%.
+- **`LIQUIDITY_CLIFF` (this tick).** Liquidity is at least 35% under the reserve at arm, or at least 25% under the previous tick. A confirmed `reserve_in_usd` of `0` is a 100% drop and fires when the armed or previous reserve was above 0.
+- **`SCORE_BLEED` (this tick).** Structural score is at least the locked line (`threshold`: base `70`, clamped to 20–100 when armed) and liquidity is at least $1,000 and `badQuoteStreak` is 0.
+- **`TRAILING_STOP` (2 ticks).** Drawdown from the peak is at least the locked band and under 45%. The band is 35% when the line is at least 70, 18% when it is at most 39, linear between those, then clamped to 15–38. Liquidity under $100,000 or a top holder above 30% subtracts 5 points (8 if both), with a floor of 12%. A missing band uses 30%. The first tick only marks the dip; the next tick sells.
+- **Holds.** The first priced quote only records the baseline. Two dead quotes (`no_route`, or an exit under $0.05 or under 2% of the armed exit while liquidity is under $1,000) set `POOL_GONE` and do not swap. A missing or non-finite `reserve_in_usd`, an empty pool list, HTTP `429`, or a timeout holds the tick.
+- **After a fire.** Jupiter Swap V2 sells the delegated raw balance into `USDC`, `GLDx`, `SPYx`, or `NVDAx` (RTSE, then one 800 bps retry on a fast dump, a cliff, or slippage `0x1771` / `6001`). Success sets the guard to `EXECUTED`. A failed send stays `ARMED` and counts a retry; the third failure sets `RETRY_EXHAUSTED` and leaves the tokens in the wallet.
+
 ### Safe-Haven Exits via Jupiter Swap V2 (RTSE)
 
 Automatic or manual exits land in verified mainnet safe havens:
