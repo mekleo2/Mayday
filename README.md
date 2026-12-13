@@ -147,7 +147,7 @@ npm run dev
 
 ### Near-Term Hardening & Audit Backlog
 
-- Auto-disarm when a wallet revokes delegation out of band, instead of ending on `RETRY_EXHAUSTED`.
+- Sync live on-chain ATA balance and delegated amount before quoting or swapping: auto-disarm on out-of-band revokes or full sells, and clamp exit size to min(liveBalance, liveDelegatedAmount) after partial out-of-band sells instead of ending on RETRY_EXHAUSTED.
 - Resilient Neon reconnects, replacing the single-error fallthrough to in-memory guards.
 - Clear the `Scanning…` badge when enrichment retries are exhausted, and give MCP `part: "full"` an explicit deadline.
 - A custom verified domain so Phantom and Blowfish can allowlist the app, a strict Jupiter program-ID allowlist check, and cleanup of transitive wallet-adapter dependencies.
