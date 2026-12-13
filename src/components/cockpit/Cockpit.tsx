@@ -667,7 +667,7 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
                 ? "Swap sent"
                 : "";
 
-  const squadronUsd = remote.usd + local.usd;
+  const squadronUsd = seat.demo ? local.usd : remote.usd;
   const ejecting = phase !== "idle" && phase !== "done";
   const protectable = holdings.filter((row) => row.usdValue >= 0.01 && !delegationBlockReason(row.mint)).length;
   const protectedCount = holdings.filter(
@@ -748,7 +748,7 @@ export function Cockpit({ seat }: { seat: SeatWallet }) {
         </div>
         <div className="mt-4 grid gap-3 border-t border-white/10 pt-4 sm:grid-cols-3">
           <div>
-            <p className="text-xs text-slate">Community saved</p>
+            <p className="text-xs text-slate">{seat.demo ? "Demo saved" : "Community saved"}</p>
             <p className="font-mono text-2xl tabular-nums text-emerald">{money(squadronUsd)}</p>
           </div>
           <div>

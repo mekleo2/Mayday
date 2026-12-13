@@ -1,9 +1,13 @@
 import { createServerFn } from "@tanstack/react-start";
 import { getSql } from "@/lib/db";
+import { DEMO_WALLET } from "@/lib/seat/constants";
 
 export type SquadronTotal = { count: number; usd: number };
 
 type MemoryRow = { id: string; savedUsd: number; signature: string | null };
+
+/** Live community total: a real mainnet signature only. Demo `sim…` rows never match. */
+const MAINNET_SIGNATURE = /^[1-9A-HJ-NP-Za-km-z]{64,128}$/;
 
 function memory(): MemoryRow[] {
   const g = globalThis as { __ejectorSquadron?: MemoryRow[] };
@@ -11,8 +15,12 @@ function memory(): MemoryRow[] {
   return g.__ejectorSquadron;
 }
 
+function isLiveRescue(row: { id: string; signature: string | null }) {
+  return MAINNET_SIGNATURE.test(row.signature ?? "") && !row.id.includes(DEMO_WALLET);
+}
+
 function memoryTotal(): SquadronTotal {
-  const rows = memory();
+  const rows = memory().filter(isLiveRescue);
   return {
     count: rows.length,
     usd: Math.round(rows.reduce((sum, row) => sum + row.savedUsd, 0)),
@@ -27,7 +35,10 @@ function clampUsd(value: number) {
 async function readDb(): Promise<SquadronTotal> {
   const sql = await getSql();
   const rows = await sql<{ count: number; usd: number }>`
-    select count(*)::int as count, coalesce(sum(saved_usd), 0)::float8 as usd from squadron_ejects
+    select count(*)::int as count, coalesce(sum(saved_usd), 0)::float8 as usd
+    from squadron_ejects
+    where signature ~ '^[1-9A-HJ-NP-Za-km-z]{64,128}$'
+      and position(${DEMO_WALLET} in id) = 0
   `;
   const row = rows[0];
   return {

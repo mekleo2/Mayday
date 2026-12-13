@@ -123,7 +123,7 @@ Verified on mainnet:
 
 ## For Judges
 
-Try demo mode with no wallet, or connect Backpack or Phantom on mainnet. Auto-Protect uses native SPL delegation on an unverified hackathon domain, so some wallets (especially Phantom) show a standard domain warning before the signature.
+Try demo mode with no wallet, or connect Backpack or Phantom on mainnet. Auto-Protect uses native SPL delegation. Because this is an unverified hackathon domain, some wallets (especially Phantom) show a standard domain warning before the signature.
 
 ## Local Setup
 
