@@ -125,6 +125,8 @@ Verified on mainnet:
 
 Try demo mode with no wallet, or connect Backpack or Phantom on mainnet. Auto-Protect uses native SPL delegation. Because this is an unverified hackathon domain, some wallets (especially Phantom) show a standard domain warning before the signature.
 
+Live **Community saved** counts only confirmed mainnet rescues with a real Solana transaction signature—excluding demo wallets and simulated runs—and records avoided post-exit loss rather than gross swap volume (starting at $0 on confirmation until a live-delta check confirms downside avoided). Demo mode tracks its own isolated **Demo saved** counter in local storage.
+
 ## Local Setup
 
 ```bash
